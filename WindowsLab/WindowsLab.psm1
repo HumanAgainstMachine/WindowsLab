@@ -139,99 +139,6 @@ function Test-Lab {
     }
 }
 
-function Backup-LabUserDesktop {
-    <#
-    .SYNOPSIS
-        [Private] Backup LabUser desktop into ROOT:\LabPc folder
-
-    .DESCRIPTION
-        This cmdlet copies LabUser desktop files and folders into into ROOT:|LabPc folder and deletes any previous item.
-
-    .EXAMPLE
-        Backup-LabUserDesktop -UserName Alunno
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$True, HelpMessage="Enter LabUser name")]
-        [string]$UserName
-    )
-    Invoke-Command -ComputerName $selectedLab.PcNames -ScriptBlock {
-        ${function:Write-Terminal} = ${using:function:Write-Terminal}
-        try {
-            # get specified Lab user
-            $localUser = Get-LocalUser -Name $Using:UserName -ErrorAction Stop
-
-            # get Lab user USERPROFILE path
-            $userProfilePath = (Get-CimInstance -Class Win32_UserProfile | Where-Object { $_.SID -eq $localUser.SID.Value }).LocalPath
-            # Test-Path -Path $userProfilePath -ErrorAction Stop | Out-Null
-
-            $userDesktopPath = Join-Path -Path $userprofilePath -ChildPath 'Desktop'
-
-            # create LabPc folder if not exist
-            $labPcPath = Join-Path -Path $env:SystemDrive -ChildPath 'LabPc'
-            New-Item -Path $labPcPath -ItemType "directory" -ErrorAction SilentlyContinue
-
-            # copy labuser desktop
-            Remove-Item -Path $labPcPath -Force -Recurse -ErrorAction SilentlyContinue # delete any previous saved desktop
-            Copy-Item -Path "$userDesktopPath\" -Destination $labPcPath -Recurse -Force
-
-            Write-Terminal -Text "$Using:Username Desktop saved for $env:computername" -ForegroundColor Green
-        }
-        catch [Microsoft.PowerShell.Commands.UserNotFoundException] {
-            Write-Terminal -Text "$Using:UserName @ $env:computername does NOT exist" -ForegroundColor Yellow
-            Write-Terminal -Text "$Using:Username Desktop save failed for $env:computername" -ForegroundColor Red
-        }
-        catch [System.Management.Automation.ParameterBindingException] {
-            # user exist USERPROFILE path no
-            Write-Terminal -Text "$Using:UserName exist but never signed-in on $env:computername" -ForegroundColor Yellow
-            Write-Terminal -Text "$Using:Username Desktop save failed for $env:computername" -ForegroundColor Red
-        }
-    }
-}
-
-function Restore-LabUserDesktop {
-    <#
-    .SYNOPSIS
-        [Private] Restore LabUser desktop backup from ROOT:\LabPc
-
-    .DESCRIPTION
-        This cmdlet copies back the LabUser desktop backup from ROOT:\LabPc folder, overwrite any existing items.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$True, HelpMessage="Enter LabUser name")]
-        [string]$UserName
-    )
-    Invoke-Command -ComputerName $selectedLab.PcNames -ScriptBlock {
-        ${function:Write-Terminal} = ${using:function:Write-Terminal}
-        try {
-            # get specified Lab user
-            $localUser = Get-LocalUser -Name $Using:UserName -ErrorAction Stop
-
-            # get Lab user USERPROFILE path
-            $userProfilePath = (Get-CimInstance -Class Win32_UserProfile | Where-Object { $_.SID -eq $localUser.SID.Value }).LocalPath
-            Test-Path -Path $userProfilePath -ErrorAction Stop | Out-Null
-
-            $userDesktopPath = Join-Path -Path $userprofilePath -ChildPath 'Desktop'
-
-            # copy lab user desktop back
-            $sourcePath = Join-Path -Path $env:SystemDrive -ChildPath "LabPc"
-            Copy-Item -Path "$sourcePath\*" -Destination $userDesktopPath -Recurse -Force
-
-            Write-Terminal -Text "$Using:Username Desktop restored for $env:computername" -ForegroundColor Green
-        }
-        catch [Microsoft.PowerShell.Commands.UserNotFoundException] {
-            Write-Terminal -Text "$Using:UserName @ $env:computername does NOT exist" -ForegroundColor Yellow
-            Write-Terminal -Text "$Using:Username Desktop restore failed for $env:computername" -ForegroundColor Red
-        }
-        catch [System.Management.Automation.ParameterBindingException] {
-            Write-Terminal -Text "$Using:UserName exist but never signed-in on $env:computername" -ForegroundColor Yellow
-            Write-Terminal -Text "$Using:Username Desktop restore failed for $env:computername" -ForegroundColor Red
-        }
-    }
-}
-
-
 # ----------------
 # Public functions
 # ----------------
@@ -418,8 +325,8 @@ function Get-LabMac {
         Get Ethernet adapter MAC address for each LabPC
 
     .DESCRIPTION
-        Get-LabMac searches for MAC addresses, when a MAC address is 
-        found, it is saved to the configuration file.
+        Refresh the stored MAC for each PC with one active Ethernet adapter.
+        If discovery fails or is ambiguous, keep that PC's previous address.
 
     .NOTES
         MAC addresses are required for the Start-LabPc cmdlet to use
@@ -429,55 +336,89 @@ function Get-LabMac {
     param ()
 
     Test-Lab
-    $selectedLab = $script:selectedLab
-
-    $foundMacs = @()
-    foreach ($pcName in $selectedLab.PcNames) {
+    $lab = $script:selectedLab
+    $discovered = @{}
+    foreach ($pcName in $lab.PcNames) {
         try {
-            # Search for Physical, connected (Up), ethernet (standard 802.3) adapter
-            $netAdapter = Get-NetAdapter -Physical -CimSession $pcName -ErrorAction Stop |
-            Where-Object {
-                $_.Status -eq "Up" -and ($_.PhysicalMediaType -like "*802.3*" -or $_.Name -like "*Ethernet*")
-            } | Select-Object MacAddress
+            $adapters = @(Get-NetAdapter -Physical -CimSession $pcName -ErrorAction Stop |
+                Where-Object {
+                    $_.Status -eq 'Up' -and ($_.PhysicalMediaType -like '*802.3*' -or $_.Name -like '*Ethernet*')
+                })
 
-            if ($netAdapter.Length -eq 0) {
-                # LabPc connected, but not via an Ethernet adapter.
-                $foundMacs += $null
-                Write-Terminal "$pcName", "not connected via an Ethernet adapter." -ForegroundColor DarkYellow, DarkRed
+            if ($adapters.Count -eq 0) {
+                $reason = 'No active Ethernet adapter.'
             }
-            elseif ($netAdapter.Length -eq 1) {
-                # LabPc connected via an Ethernet adapter.
-                $foundMacs += $netAdapter.MacAddress
-                Write-Terminal "$pcName", "$($netAdapter.MacAddress)" -ForegroundColor DarkYellow, DarkGreen
+            elseif ($adapters.Count -gt 1) {
+                $reason = 'Multiple active Ethernet adapters.'
+            }
+            elseif ($adapters[0].MacAddress -notmatch '^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$') {
+                $reason = 'The Ethernet adapter returned no usable MAC address.'
             }
             else {
-                # LabPc connected via multiple adapters, including Ethernet.
-                $foundMacs += $null
-                Write-Terminal "$pcName", "connected via multiple adapters, including Ethernet." -ForegroundColor DarkYellow, DarkRed
+                $mac = $adapters[0].MacAddress
+                $discovered[$pcName] = $mac
+                Write-Terminal $pcName, $mac -ForegroundColor DarkYellow, DarkGreen
+                continue
             }
-
-        }
-        catch [Microsoft.PowerShell.Cmdletization.Cim.CimJobException] {
-            # LabPC unreachable, either off, disconnected, or not ready.
-            $foundMacs += $null
-            Write-Terminal "$pcName", "unreachable", "(off, disconnected, or not ready)" -ForegroundColor DarkYellow, DarkRed, Yellow
         }
         catch {
-            Write-Terminal $_.exception.GetType().fullname
+            $reason = "Ethernet query failed: $($_.Exception.Message)"
         }
+        Write-Terminal $pcName, $reason, 'Keeping any saved MAC.' -ForegroundColor DarkYellow, DarkRed, Yellow
     }
-    # Update module vars (non-persistent memory)
-    $script:selectedLab.PcMacs = $foundMacs
-    $script:config.Labs[$script:config.SelectedLab] = $selectedLab
 
-    # Update config JSON file (persistent memory)
-    $script:config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath
-    Write-Terminal "Any found MAC addresses have been saved and are available for Start-LabPc cmdlet." -ForegroundColor DarkYellow
+    # Serialize only the merge and write. Another session may have discovered other PCs.
+    $pathBytes = [Text.Encoding]::UTF8.GetBytes($configPath.ToUpperInvariant())
+    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pathBytes))
+    $mutex = [Threading.Mutex]::new($false, "Global\WindowsLab.GetLabMac.$key")
+    $ownsMutex = $false
+    try {
+        try {
+            [void]$mutex.WaitOne()
+        }
+        catch [Threading.AbandonedMutexException] {
+            # WaitOne acquired the mutex after its previous owner exited.
+        }
+        $ownsMutex = $true
+        $latest = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $storedLab = $latest.Labs | Where-Object { $_.Name -eq $lab.Name } | Select-Object -First 1
+        if ($null -eq $storedLab) { throw "Lab '$($lab.Name)' is no longer in the configuration." }
 
-    if ($foundMacs -contains $null) {
-        Write-Terminal "To retrieve any missing MAC addresses, resolve the issues above and relaunch Get-LabMac" -ForegroundColor DarkYellow
-    }    
-   
+        $names = [string[]]$storedLab.PcNames
+        $previous = @($storedLab.PcMacs)
+        $macs = [object[]]::new($names.Count)
+        $changed = $storedLab.PcMacs -isnot [array] -or $previous.Count -ne $names.Count
+        for ($i = 0; $i -lt $names.Count; $i++) {
+            if ($i -lt $previous.Count) { $macs[$i] = $previous[$i] }
+            $mac = $discovered[$names[$i]]
+            if ($mac -and $mac -ne $macs[$i]) {
+                $macs[$i] = $mac
+                $changed = $true
+            }
+        }
+        if ($changed) {
+            $storedLab.PcMacs = $macs
+            $tempPath = Join-Path (Split-Path -Parent $configPath) ([IO.Path]::GetRandomFileName())
+            try {
+                $latest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $tempPath -Encoding UTF8 -ErrorAction Stop
+                [IO.File]::Move($tempPath, $configPath, $true)
+            }
+            finally {
+                [IO.File]::Delete($tempPath)
+            }
+        }
+        # Keep this session on the lab it scanned, even if another session selected a different lab.
+        $script:config = $latest
+        $script:config.SelectedLab = [array]::IndexOf([array]$latest.Labs, $storedLab)
+        $script:selectedLab = $storedLab
+    }
+    finally {
+        if ($ownsMutex) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+    if ($macs -contains $null) {
+        Write-Terminal 'Run Get-LabMac again after resolving the missing addresses.' -ForegroundColor DarkYellow
+    }
 }
 
 function Test-LabPcPrompt {
@@ -582,10 +523,13 @@ function Start-LabPc {
     Write-Terminal -Text "Remember, Start-LabPc works only if the LabPCs support WoL (Wake-on-LAN)." -ForegroundColor DarkYellow
 
     # Send Magic Packet over LAN
-    for ($i = 0; $i -lt $selectedLab.PcNames.Count; $i++) {
-        $PcName = $selectedLab.PcNames[$i]
-        $Mac = $selectedLab.PcMacs[$i]
+    $pcNames = [string[]]$selectedLab.PcNames
+    $macs = @($selectedLab.PcMacs)
+    for ($i = 0; $i -lt $pcNames.Count; $i++) {
+        $PcName = $pcNames[$i]
+        $Mac = $macs[$i]
         if ($Mac) {
+            if (-not $PSCmdlet.ShouldProcess($PcName, "Send Wake-on-LAN packet to $Mac")) { continue }
             $MacByteArray = $Mac -split "[:-]" | ForEach-Object { [Byte] "0x$_"}
             [Byte[]] $MagicPacket = (,0xFF * 6) + ($MacByteArray * 16)
             $UdpClient = New-Object System.Net.Sockets.UdpClient
@@ -596,7 +540,7 @@ function Start-LabPc {
         }
         else {
             Write-Terminal -Text $PcName, "is missing MAC Address." -ForegroundColor Red
-            Write-Terminal -Text "(Run Set-LabPcNames and press [Get MACs] button for more information.)" -ForegroundColor Gray
+            Write-Terminal -Text "(Run Get-LabMac to look up the address.)" -ForegroundColor Gray
         }
     }
 
@@ -613,7 +557,10 @@ function Stop-LabPc {
     param()
 
     Test-Lab
-    $results = Invoke-command -ComputerName $selectedLab.PcNames -ScriptBlock {
+    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Shut down computer') })
+    if ($targetPCs.Count -eq 0) { return }
+
+    $results = Invoke-Command -ComputerName $targetPCs -ScriptBlock {
         Stop-Computer  -ComputerName $env:COMPUTERNAME -Force -ErrorAction SilentlyContinue
         [PSCustomObject]@{
             ComputerName = $env:COMPUTERNAME
@@ -621,7 +568,7 @@ function Stop-LabPc {
     } -ErrorAction SilentlyContinue
 
     # Show results
-    foreach ($pc in $selectedLab.PcNames) {
+    foreach ($pc in $targetPCs) {
         if ($pc -in $results.ComputerName) {
             Write-Terminal -Text "$pc", "shutting down" -ForegroundColor DarkYellow, DarkGreen
         } else {
@@ -642,7 +589,10 @@ function Restart-LabPc {
     param()
 
     Test-Lab
-    $results = Invoke-Command -ComputerName $selectedLab.PcNames -ScriptBlock {
+    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Restart computer') })
+    if ($targetPCs.Count -eq 0) { return }
+
+    $results = Invoke-Command -ComputerName $targetPCs -ScriptBlock {
         Restart-Computer -ComputerName $env:COMPUTERNAME -Force -ErrorAction SilentlyContinue
         [PSCustomObject]@{
             ComputerName = $env:COMPUTERNAME
@@ -650,7 +600,7 @@ function Restart-LabPc {
     } -ErrorAction SilentlyContinue
 
     # Show results
-    foreach ($pc in $selectedLab.PcNames) {
+    foreach ($pc in $targetPCs) {
         if ($pc -in $results.ComputerName) {
             Write-Terminal -Text "$pc", "restarting" -ForegroundColor DarkYellow, DarkGreen
         } else {
@@ -763,7 +713,10 @@ function New-LabUser {
     )
 
     Test-Lab
-    Invoke-Command -ComputerName $selectedLab.PcNames -ScriptBlock {
+    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Create local user '$UserName'") })
+    if ($targetPCs.Count -eq 0) { return }
+
+    Invoke-Command -ComputerName $targetPCs -ScriptBlock {
         ${function:Write-Terminal} = ${using:function:Write-Terminal}
         try {
             $blankPassword = [securestring]::new()
@@ -801,7 +754,10 @@ function Remove-LabUser {
     )
 
     Test-Lab
-    Invoke-Command -ComputerName $selectedLab.PcNames -ScriptBlock {
+    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Remove local user '$UserName' and its profile") })
+    if ($targetPCs.Count -eq 0) { return }
+
+    Invoke-Command -ComputerName $targetPCs -ScriptBlock {
         ${function:Write-Terminal} = ${using:function:Write-Terminal}
         try {
             # check if quser command exist
@@ -846,7 +802,7 @@ function Set-LabUser {
         Set password and account type for the LabUser specified
 
     .EXAMPLE
-        Set-LabUser -UserName "Alunno"
+        Set-LabUser -UserName "Alunno" -AccountType StandardUser
         Set-LabUser -UserName "Alunno" -SetPassword
         Set-LabUser -UserName "Alunno" -SetPassword -AccountType Administrator
 
@@ -855,61 +811,61 @@ function Set-LabUser {
 
         Windows Groups description: https://ss64.com/nt/syntax-security_groups.html
     #>
-    [CmdletBinding(DefaultParameterSetName = 'Set0', SupportsShouldProcess = $True)]
+    [CmdletBinding(SupportsShouldProcess)]
     param (
         [Parameter(Mandatory=$True, HelpMessage="Enter the username for Lab User")]
         [string]$UserName,
         [switch]$SetPassword,
         [validateSet('StandardUser', 'Administrator')]
-        [string]$AccountType,
-        [Parameter(ParameterSetName = 'Set1')]
-        [switch]$BackupDesktop,
-        [Parameter(ParameterSetName = 'Set2')]
-        [switch]$RestoreDesktop
+        [string]$AccountType
     )
 
     Test-Lab
-    switch ($PSCmdlet.ParameterSetName) {
-        'Set0' {$password = $null
-                if ($SetPassword.IsPresent) {
-                    # Prompt and read new password
-                    $password = Read-Host -Prompt 'Enter the new password' -AsSecureString
-                }
-                Invoke-Command -ComputerName $selectedLab.PcNames  -ScriptBlock {
-                    ${function:Write-Terminal} = ${using:function:Write-Terminal}
-                    try {
-                        if ($Using:SetPassword.IsPresent) {
-                            # change password
-                            Set-LocalUser -Name $Using:UserName -Password $Using:Password -PasswordNeverExpires $True `
-                            -UserMayChangePassword $False -ErrorAction Stop
-                            Write-Terminal -Text "$Using:UserName on $env:computername password changed" -ForegroundColor Green
-                        }
-                        if ($Using:AccountType -eq 'Administrator') {
-                            # change to an Administrator
-                            Add-LocalGroupMember -Group "Administrators" -Member $Using:UserName -ErrorAction Stop
-                            Write-Terminal -Text "$Using:UserName on $env:computername is now an Administrator" -ForegroundColor Green
-                        }
-                        if ($Using:AccountType -eq 'StandardUser') {
-                            # change to a Standard User
-                            Remove-LocalGroupMember -Group "Administrators" -Member $Using:UserName -ErrorAction Stop
-                            Write-Terminal -Text "$Using:UserName on $env:computername is now a Standard User" -ForegroundColor Green
-                        }
-                    }
-                    catch [Microsoft.PowerShell.Commands.UserNotFoundException] {
-                        Write-Terminal -Text "$Using:UserName NOT exist on $env:computername" -ForegroundColor Yellow
-                    }
-                    catch [Microsoft.PowerShell.Commands.MemberExistsException] {
-                        Write-Terminal -Text "$Using:UserName on $env:computername is already an Administrator" -ForegroundColor Yellow
-                    }
-                    catch [Microsoft.PowerShell.Commands.MemberNotFoundException] {
-                        Write-Terminal -Text "$Using:UserName on $env:computername is already a Standard User" -ForegroundColor Yellow
-                    }
-                    catch {
-                        $_.exception.GetType().fullname
-                    }
-                }
+    $changes = @(
+        if ($SetPassword) { 'change password' }
+        if ($AccountType) { "set account type to $AccountType" }
+    )
+    if ($changes.Count -eq 0) { return }
+
+    $action = "Update local user '$UserName' ($($changes -join ', '))"
+    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, $action) })
+    if ($targetPCs.Count -eq 0) { return }
+
+    $password = $null
+    if ($SetPassword) {
+        $password = Read-Host -Prompt 'Enter the new password' -AsSecureString
+    }
+    Invoke-Command -ComputerName $targetPCs -ScriptBlock {
+        ${function:Write-Terminal} = ${using:function:Write-Terminal}
+        try {
+            if ($null -ne $Using:Password) {
+                # change password
+                Set-LocalUser -Name $Using:UserName -Password $Using:Password -PasswordNeverExpires $True `
+                -UserMayChangePassword $False -ErrorAction Stop
+                Write-Terminal -Text "$Using:UserName on $env:computername password changed" -ForegroundColor Green
+            }
+            if ($Using:AccountType -eq 'Administrator') {
+                # change to an Administrator
+                Add-LocalGroupMember -Group "Administrators" -Member $Using:UserName -ErrorAction Stop
+                Write-Terminal -Text "$Using:UserName on $env:computername is now an Administrator" -ForegroundColor Green
+            }
+            if ($Using:AccountType -eq 'StandardUser') {
+                # change to a Standard User
+                Remove-LocalGroupMember -Group "Administrators" -Member $Using:UserName -ErrorAction Stop
+                Write-Terminal -Text "$Using:UserName on $env:computername is now a Standard User" -ForegroundColor Green
+            }
         }
-        'Set1' {Backup-LabUserDesktop -UserName $UserName} # -BackupDesktop provided
-        'Set2' {Restore-LabUserDesktop -UserName $UserName} # -RestoreDesktop provided
+        catch [Microsoft.PowerShell.Commands.UserNotFoundException] {
+            Write-Terminal -Text "$Using:UserName NOT exist on $env:computername" -ForegroundColor Yellow
+        }
+        catch [Microsoft.PowerShell.Commands.MemberExistsException] {
+            Write-Terminal -Text "$Using:UserName on $env:computername is already an Administrator" -ForegroundColor Yellow
+        }
+        catch [Microsoft.PowerShell.Commands.MemberNotFoundException] {
+            Write-Terminal -Text "$Using:UserName on $env:computername is already a Standard User" -ForegroundColor Yellow
+        }
+        catch {
+            $_.exception.GetType().fullname
+        }
     }
 }
