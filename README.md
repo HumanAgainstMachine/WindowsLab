@@ -117,7 +117,7 @@ Launches a GUI for managing multiple labs, where you can define LabPC names and 
 
 ## Technical Overview
 
-WindowsLab utilizes PowerShell remoting to execute commands on remote LabPCs. Commands run on the remote machines with results returned to the AdminPC, enabling centralized management.
+The AdminPC collects results from the LabPCs and displays them in the order listed by `Show-LabPc`. If a remote request receives no reply, the summary shows `No response`. When `Set-LabUser` changes both a password and an account type, each change gets its own line.
 
 ## Wake-on-LAN (WoL) Support
 

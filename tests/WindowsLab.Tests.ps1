@@ -60,6 +60,267 @@ Describe 'WindowsLab' {
         }
     }
 
+    Context 'AdminPC reporting' {
+        BeforeEach {
+            Write-TestLab @('PC03', 'desk.lab.test', 'PC02') @('02-00-00-00-00-03', $null, 'invalid')
+            Import-Module $manifest -Force
+            Mock Write-Terminal -ModuleName WindowsLab { $Text -join ' | ' }
+        }
+
+        It '<Command> groups interleaved replies by configured name and includes silent PCs' -ForEach @(
+            @{ Command = 'Stop-LabPc';     Options = @{} }
+            @{ Command = 'Restart-LabPc';  Options = @{} }
+            @{ Command = 'Disconnect-User'; Options = @{} }
+            @{ Command = 'Sync-LabPcDate'; Options = @{} }
+            @{ Command = 'New-LabUser';    Options = @{ UserName = 'Student' } }
+            @{ Command = 'Remove-LabUser'; Options = @{ UserName = 'Student' } }
+            @{ Command = 'Set-LabUser';    Options = @{ UserName = 'Student'; AccountType = 'StandardUser' } }
+        ) {
+            Mock Get-NtpTime -ModuleName WindowsLab { [pscustomobject]@{ NtpTime = [datetime]'2025-01-01' } }
+            Mock Set-Date -ModuleName WindowsLab {}
+            Mock Invoke-Command -ModuleName WindowsLab {
+                [pscustomobject]@{ PSComputerName = 'DESK.LAB.TEST'; ComputerName = 'DESK01'; Status = 'OK'; Detail = 'First task.' }
+                [pscustomobject]@{ PSComputerName = 'PC03'; Status = 'OK'; Detail = 'Done.' }
+                [pscustomobject]@{ PSComputerName = 'DESK.LAB.TEST'; Status = 'Failed'; Detail = 'Second task.' }
+            }
+            $rows = @(& $Command @Options)
+            if ($Command -eq 'Sync-LabPcDate') {
+                $rows[0] | Should -BeLike 'AdminPC | OK | *'
+                $rows = $rows[1..($rows.Count - 1)]
+            }
+            $rows | Should -BeExactly @(
+                'PC03 | OK | Done.'
+                'desk.lab.test | OK | First task.'
+                'desk.lab.test | Failed | Second task.'
+                'PC02 | No response'
+            )
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                ($ComputerName -join ',') -eq 'PC03,desk.lab.test,PC02'
+            }
+        }
+
+        It 'associates remoting errors with the right target and retains earlier replies' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                [pscustomobject]@{ PSComputerName = 'PC02'; Status = 'OK'; Detail = 'First task.' }
+                Write-Error -Message 'Localized access error' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'PC03' -ErrorAction Continue
+                Write-Error -Message 'Localized connection error' -ErrorId PSSessionStateBroken -TargetObject 'desk.lab.test' -ErrorAction Continue
+                Write-Error -Message 'Connection lost after reply' -ErrorId PSSessionStateBroken -TargetObject 'PC02' -ErrorAction Continue
+            }
+            @(Restart-LabPc) | Should -BeExactly @(
+                'PC03 | Failed | Access denied. (AccessDenied)'
+                'desk.lab.test | No response | WinRM connection failed. (PSSessionStateBroken)'
+                'PC02 | OK | First task.'
+                'PC02 | Failed | WinRM connection failed. (PSSessionStateBroken)'
+            )
+        }
+
+        It 'preserves replies when the batch terminates without identifying a target' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                [pscustomobject]@{ PSComputerName = 'desk.lab.test'; Status = 'OK'; Detail = 'Done.' }
+                throw 'Unattributed transport error'
+            }
+            @(Stop-LabPc) | Should -BeExactly @(
+                'PC03 | No response'
+                'desk.lab.test | OK | Done.'
+                'PC02 | No response'
+                '[WinRM] | Failed | Remote command failed.'
+            )
+        }
+
+        It 'prints WinRM probe outcomes in configuration order' {
+            InModuleScope WindowsLab {
+                function script:Test-WSMan {
+                    [CmdletBinding()] param($ComputerName)
+                    if ($ComputerName -eq 'desk.lab.test') { throw 'Simulated probe error' }
+                    [pscustomobject]@{ ProtocolVersion = 'test' }
+                }
+            }
+            @(Test-LabPcPrompt) | Should -BeExactly @(
+                'PC03 | OK | WinRM responded.'
+                'desk.lab.test | Failed | WinRM check failed.'
+                'PC02 | OK | WinRM responded.'
+            )
+        }
+
+        It 'reports the Wake-on-LAN send, a missing MAC and a failed send in order' {
+            Mock New-Object -ModuleName WindowsLab -ParameterFilter { $TypeName -eq 'System.Net.Sockets.UdpClient' } {
+                $client = [pscustomobject]@{}
+                $client | Add-Member ScriptMethod Connect {}
+                $client | Add-Member ScriptMethod Send { $args[1] }
+                $client | Add-Member ScriptMethod Close {}
+                $client
+            }
+            $rows = @(Start-LabPc)
+            $rows.Count | Should -Be 4
+            $rows[1] | Should -BeExactly 'PC03 | OK | Wake-on-LAN packet sent.'
+            $rows[2] | Should -BeExactly 'desk.lab.test | Warning | MAC address missing. Run Get-LabMac.'
+            $rows[3] | Should -BeLike 'PC02 | Failed | Wake-on-LAN send failed.*'
+            Should -Invoke New-Object -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter { $TypeName -eq 'System.Net.Sockets.UdpClient' }
+        }
+    }
+
+    Context 'Client results' {
+        BeforeAll {
+            function Invoke-TestClient ($ClientBlock, $ClientArguments) {
+                # Recreate the remote block in the scope containing the simulated Windows commands.
+                & ([scriptblock]::Create($ClientBlock.ToString())) @ClientArguments |
+                    Add-Member -NotePropertyName PSComputerName -NotePropertyValue 'PC01' -PassThru
+            }
+        }
+        BeforeEach {
+            Write-TestLab @('PC01') @()
+            Import-Module $manifest -Force
+            Mock Write-Terminal -ModuleName WindowsLab { $Text -join ' | ' }
+            Mock Read-Host -ModuleName WindowsLab { [securestring]::new() }
+        }
+
+        It 'reports a successful password change even if updating the role fails' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                $job = Start-Job -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -InitializationScript {
+                    function global:Set-LocalUser {
+                        param($Name, [securestring]$Password, $PasswordNeverExpires, $UserMayChangePassword)
+                        if ($null -eq $Password -or $Name -ne 'Student') { throw 'Wrong arguments' }
+                    }
+                    function global:Add-LocalGroupMember { throw 'Group operation failed' }
+                }
+                try {
+                    $job | Wait-Job | Out-Null
+                    Receive-Job $job -ErrorAction Stop -Keep |
+                        Add-Member -NotePropertyName PSComputerName -NotePropertyValue 'PC01' -Force -PassThru
+                    if ($job.ChildJobs[0].Information.Count) { throw 'Unexpected client console output' }
+                }
+                finally { Remove-Job $job -Force }
+            }
+            @(Set-LabUser Student -SetPassword -AccountType Administrator) | Should -BeExactly @(
+                "PC01 | OK | Password changed for 'Student'."
+                "PC01 | Failed | Account type change to Administrator failed for 'Student'."
+            )
+        }
+
+        It 'skips the role change after a password failure' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function Set-LocalUser { throw 'Password operation failed' }
+                function Remove-LocalGroupMember { throw 'Unexpected role change' }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Set-LabUser Student -SetPassword -AccountType StandardUser) | Should -BeExactly @(
+                "PC01 | Failed | Password change failed for 'Student'."
+                "PC01 | Skipped | Role change to StandardUser for 'Student' skipped after password failure."
+            )
+        }
+
+        It 'reports an existing administrator without trying to change the password' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function Set-LocalUser { throw 'Unexpected password change' }
+                function Add-LocalGroupMember { Write-Error -Message 'Already in group' -ErrorId MemberExists -ErrorAction Stop }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Set-LabUser Student -AccountType Administrator) | Should -BeExactly "PC01 | Unchanged | User 'Student' is already an administrator."
+            Should -Invoke Read-Host -ModuleName WindowsLab -Exactly -Times 0
+        }
+
+        It 'reports when the account was created but adding it to Users failed' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function New-LocalUser {}
+                function Add-LocalGroupMember { throw 'Group operation failed' }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(New-LabUser Student) | Should -BeExactly "PC01 | Failed | User 'Student' was created, but adding it to Users failed."
+        }
+
+        It 'treats an existing account as unchanged' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function New-LocalUser { Write-Error -Message 'Account exists' -ErrorId UserExists -ErrorAction Stop }
+                function Add-LocalGroupMember { throw 'Unexpected group change' }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(New-LabUser Student) | Should -BeExactly "PC01 | Unchanged | User 'Student' already exists."
+        }
+
+        It 'confirms account creation when membership in Users is already in place' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function New-LocalUser {}
+                function Add-LocalGroupMember { Write-Error -Message 'Already in group' -ErrorId MemberExists -ErrorAction Stop }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(New-LabUser Student) | Should -BeExactly "PC01 | OK | User 'Student' created."
+        }
+
+        It 'reports separate logoff and profile cleanup outcomes for the requested user' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function quser.exe {
+                    Set-Variable LASTEXITCODE 0 -Scope 1
+                    ' USERNAME              SESSIONNAME        ID  STATE'
+                    '>Student               console             2  Active'
+                    ' Another user                             12  Disc'
+                }
+                function logoff.exe {
+                    if ($args[0] -ne '2') { throw 'Unexpected session' }
+                    Set-Variable LASTEXITCODE 0 -Scope 1
+                }
+                function Get-LocalUser { [pscustomobject]@{ SID = @{ Value = 'test-sid' } } }
+                function Remove-LocalUser {}
+                function Get-CimInstance { [pscustomobject]@{ SID = 'test-sid' } }
+                function Remove-CimInstance { process { throw 'Profile operation failed' } }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Remove-LabUser Student) | Should -BeExactly @(
+                "PC01 | OK | User 'Student' logged off (session 2)."
+                "PC01 | Failed | User 'Student' was removed, but profile cleanup failed."
+            )
+        }
+
+        It 'handles disconnected sessions, spaced usernames and native logoff failures' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function quser.exe {
+                    Set-Variable LASTEXITCODE 0 -Scope 1
+                    ' NOME UTENTE           NOME SESSIONE      ID  STATO'
+                    '>First user            console             2  Attivo'
+                    ' Second user                              12  Disc'
+                }
+                function logoff.exe {
+                    $exitCode = if ($args[0] -eq '2') { 0 } elseif ($args[0] -eq '12') { 5 } else { 1 }
+                    Set-Variable LASTEXITCODE $exitCode -Scope 1
+                }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Disconnect-User) | Should -BeExactly @(
+                "PC01 | OK | User 'First user' logged off (session 2)."
+                "PC01 | Failed | Logoff failed for 'Second user' (session 12, exit code 5)."
+            )
+        }
+
+        It 'reports the absence of sessions as a client reply' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function quser.exe {
+                    Set-Variable LASTEXITCODE 1 -Scope 1
+                    'No User exists for *'
+                }
+                function logoff.exe { throw 'Unexpected logoff' }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Disconnect-User) | Should -BeExactly 'PC01 | Unchanged | No matching user sessions.'
+        }
+
+        It '<Command> reports a rejected power request as a failure' -ForEach @(
+            @{ Command = 'Stop-LabPc' }
+            @{ Command = 'Restart-LabPc' }
+        ) {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function Stop-Computer {
+                    [CmdletBinding()] param($ComputerName, [switch]$Force)
+                    Write-Error -Message 'Power request rejected' -ErrorId PowerRequestFailed
+                }
+                function Restart-Computer {
+                    [CmdletBinding()] param($ComputerName, [switch]$Force)
+                    Write-Error -Message 'Power request rejected' -ErrorId PowerRequestFailed
+                }
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(& $Command) | Should -BeExactly 'PC01 | Failed | Remote command failed. (PowerRequestFailed)'
+        }
+    }
+
     Context 'MAC discovery' {
         BeforeEach {
             $names = @('Offline', 'NoEthernet', 'Ambiguous', 'Invalid', 'Replaced', 'Unknown', 'New')
@@ -115,6 +376,19 @@ Describe 'WindowsLab' {
             $config.Labs[1].PcMacs.Count | Should -Be 1
             $config.Labs[1].PcMacs[0] | Should -Be '02-00-00-00-00-01'
             ($config.Labs[0].PcMacs -join ',') | Should -Be ($saved -join ',')
+        }
+
+        It 'shows MAC discoveries and warnings in the inventory order' {
+            Mock Write-Terminal -ModuleName WindowsLab { $Text -join ' | ' }
+            Mock Get-NetAdapter -ModuleName WindowsLab {
+                if ($CimSession -eq 'Replaced') {
+                    [pscustomobject]@{ Status = 'Up'; Name = 'Ethernet'; MacAddress = '02-00-00-00-00-99' }
+                }
+            }
+            $rows = @(Get-LabMac)
+            ($rows[0..6] | ForEach-Object { ($_ -split ' \| ')[0] }) | Should -BeExactly $names
+            $rows[0] | Should -BeExactly 'Offline | Warning | No active Ethernet adapter. Keeping any saved MAC.'
+            $rows[4] | Should -BeExactly 'Replaced | OK | 02-00-00-00-00-99'
         }
 
         It 'merges by name into the latest saved inventory without changing another session''s selection' {
