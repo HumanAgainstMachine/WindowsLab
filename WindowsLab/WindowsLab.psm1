@@ -126,6 +126,88 @@ function Write-Terminal {
     }
 }
 
+function Get-LabWinRMError {
+    param(
+        [System.Management.Automation.ErrorRecord]$ErrorRecord,
+        [string]$ComputerName,
+        [switch]$Probe
+    )
+
+    $errorId = ($ErrorRecord.FullyQualifiedErrorId -split ',', 2)[0]
+    $row = [pscustomobject]@{
+        ComputerName = $ComputerName
+        Status = 'Failed'
+        Detail = if ($Probe) { 'WinRM check failed.' } else { 'Remote command failed.' }
+        ErrorId = $ErrorRecord.FullyQualifiedErrorId
+    }
+    $connectionStatus = if ($ComputerName) { 'No response' } else { 'Failed' }
+    $isTransportError = $row.ErrorId -like '*PSSessionStateBroken*'
+    $messages = @($ErrorRecord.ErrorDetails.Message)
+    $signals = @(
+        $errorId
+        [string]$ErrorRecord.CategoryInfo.Category
+        for ($ex = $ErrorRecord.Exception; $null -ne $ex; $ex = $ex.InnerException) {
+            $messages += $ex.Message
+            $ex.GetType().Name
+            $ex.HResult
+            if ($ex -is [System.ComponentModel.Win32Exception]) { $ex.NativeErrorCode }
+            if ($ex -is [System.Management.Automation.Remoting.PSRemotingTransportException]) {
+                $isTransportError = $true
+                $ex.ErrorCode
+            }
+        }
+    )
+
+    # Test-WSMan often wraps the native code in WSManFault XML with localized message text.
+    foreach ($message in $messages) {
+        if ($message -match '<(?:[\w.-]+:)?WSManFault\b[^>]*?\sCode\s*=\s*["''](?<code>0x[0-9a-f]{1,8}|-?\d{1,10})["'']') {
+            $faultCode = [long]$Matches.code -band 0xffffffffL
+            $row.ErrorId = '0x{0:X8}' -f $faultCode
+            $signals = @($faultCode) + $signals
+            break
+        }
+    }
+
+    foreach ($signal in $signals) {
+        $code = $signal -as [long]
+        if ($null -ne $code) {
+            $code = $code -band 0xffffffffL
+            # HRESULT_FROM_WIN32 puts the Win32 code in the low 16 bits.
+            if (($code -band 0xffff0000L) -eq 0x80070000L) { $code = $code -band 0xffff }
+            $signal = '0x{0:X}' -f $code
+        }
+        $diagnosis = switch -Regex ($signal) {
+            '^(AccessDenied|(System\.)?UnauthorizedAccess(Exception)?|PermissionDenied|0x5)$' {
+                'Failed', 'Access denied.'
+            }
+            '^(AuthenticationError|AuthenticationFailed|InvalidAuthentication|LogonFailure|0x51F|0x52E)$' {
+                'Failed', 'WinRM authentication failed.'
+            }
+            '^(ServerNotTrusted|0x803380E4)$' { 'Failed', 'WinRM does not trust the destination.' }
+            '^(ComputerNotFound|0x2AF9|0x2EE7|0x803381B9)$' { $connectionStatus, 'Computer name could not be resolved.' }
+            '^(WinRMOperationTimeout|0x5B4|0x274C|0x2EE2|0x80338126)$' {
+                $connectionStatus, 'WinRM request timed out.'
+            }
+            '^(TimeoutException|OperationTimeout)$' {
+                if ($Probe -or $isTransportError -or $errorId -eq 'WsManError') {
+                    $connectionStatus, 'WinRM request timed out.'
+                }
+            }
+            '^(CannotConnect|NetworkPathNotFound|0x35|0x274D|0x2EFD|0x80338012)$' { $connectionStatus, 'WinRM connection failed.' }
+            '^(CannotConnectWinRMService|0x80338112)$' { 'Failed', 'WinRM service unavailable.' }
+        }
+        if ($diagnosis) {
+            $row.Status, $row.Detail = $diagnosis
+            return $row
+        }
+    }
+    if ($isTransportError) {
+        $row.Status = $connectionStatus
+        $row.Detail = 'WinRM connection failed.'
+    }
+    return $row
+}
+
 function Write-LabPcSummary {
     param([string[]]$ComputerName, [object[]]$Result)
 
@@ -141,15 +223,7 @@ function Write-LabPcSummary {
                     $item.TargetObject, $item.CategoryInfo.TargetName) |
                 Where-Object { $_ -is [string] -and $byPC.Contains($_) } | Select-Object -First 1
             if (-not $pc -and $ComputerName.Count -eq 1) { $pc = $ComputerName[0] }
-            $row = [pscustomobject]@{ Status = 'Failed'; Detail = 'Remote command failed.'; ErrorId = $item.FullyQualifiedErrorId }
-            if ($item.FullyQualifiedErrorId -match 'AccessDenied|UnauthorizedAccess' -or $item.CategoryInfo.Category -eq 'PermissionDenied') {
-                $row.Detail = 'Access denied.'
-            }
-            elseif ($item.Exception -is [System.Management.Automation.Remoting.PSRemotingTransportException] -or
-                    $item.FullyQualifiedErrorId -like '*PSSessionStateBroken*') {
-                $row.Detail = 'WinRM connection failed.'
-                if ($pc) { $row.Status = 'No response' }
-            }
+            $row = Get-LabWinRMError -ErrorRecord $item -ComputerName $pc
         }
         else {
             $row = $item
@@ -284,14 +358,13 @@ function Invoke-LabSessionLogoff {
 function Test-Lab {
     <#
     .SYNOPSIS
-        [Private] Test if at least one Lab exists
+        [Private] Return whether a lab is selected and tell the operator if one is needed.
     #>
     param()
-    if ($null -eq $selectedLab) {
-        Write-Terminal -Text "Lab not found" -ForegroundColor DarkRed
-        Write-Terminal -Text "Run New-Lab to create a lab" -ForegroundColor DarkYellow
-        break
-    }
+    if ($null -ne $script:selectedLab) { return $true }
+    Write-Terminal -Text "Lab not found" -ForegroundColor DarkRed
+    Write-Terminal -Text "Run New-Lab to create a lab" -ForegroundColor DarkYellow
+    return $false
 }
 
 # ----------------
@@ -309,7 +382,7 @@ function Show-Lab {
     [CmdletBinding()]
     param()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
 
     foreach ($i in 0..($script:config.Labs.Count - 1)) {
         if ($i -eq $script:config.SelectedLab) {
@@ -331,7 +404,7 @@ function Show-LabPc {
     [CmdletBinding()]
     param ()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
 
     Write-Terminal -Text "Lab name:", "$($script:selectedLab.Name)" -ForegroundColor DarkYellow, DarkCyan
     for ($i = 0; $i -lt $script:selectedLab.PcNames.Count; $i++) {
@@ -355,7 +428,7 @@ function Select-Lab {
         [string]$LabName
     )
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
 
     # Find LabIndex for LabName
     $labIndex = -1
@@ -438,7 +511,7 @@ function Remove-Lab {
         [string]$LabName
     )
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
 
     # Find LabIndex for LabName
     $labIndex = -1
@@ -490,7 +563,7 @@ function Get-LabMac {
     [CmdletBinding()]
     param ()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $lab = $script:selectedLab
     $discovered = @{}
     $rows = foreach ($pcName in $lab.PcNames) {
@@ -585,7 +658,7 @@ function Test-LabPcPrompt {
         Tests for each LabPC if the WinRM service is running.
 
     .DESCRIPTION
-        This cmdlet shows which LabPCs are ready to accept remote cmdlets.
+        Send a WS-Management identification request to each LabPC and report the result.
 
     .EXAMPLE
         Test-LabPcPrompt
@@ -593,14 +666,14 @@ function Test-LabPcPrompt {
     [CmdletBinding()]
     param ()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $rows = foreach ($pc in $selectedLab.PcNames) {
         try {
             Test-WSMan -ComputerName $pc -ErrorAction Stop | Out-Null
             [pscustomobject]@{ ComputerName = $pc; Status = 'OK'; Detail = 'WinRM responded.' }
         }
         catch {
-            [pscustomobject]@{ ComputerName = $pc; Status = 'Failed'; Detail = 'WinRM check failed.'; ErrorId = $_.FullyQualifiedErrorId }
+            Get-LabWinRMError -ErrorRecord $_ -ComputerName $pc -Probe
         }
     }
     Write-LabPcSummary -ComputerName $selectedLab.PcNames -Result $rows
@@ -621,7 +694,7 @@ function Sync-LabPcDate {
     [CmdletBinding()]
     param ()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
 
     # check if NtpTime module is installed
     if ($null -eq (Get-Module -ListAvailable -Name NtpTime)) {
@@ -663,7 +736,7 @@ function Start-LabPc {
     [CmdletBinding(SupportsShouldProcess)]
     param ()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     Write-Terminal -Text "Remember, Start-LabPc works only if the LabPCs support WoL (Wake-on-LAN)." -ForegroundColor DarkYellow
 
     # Send Magic Packet over LAN
@@ -705,7 +778,7 @@ function Stop-LabPc {
     [CmdletBinding(SupportsShouldProcess)]
     param()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Shut down computer') })
     if ($targetPCs.Count -eq 0) { return }
 
@@ -725,7 +798,7 @@ function Restart-LabPc {
     [CmdletBinding(SupportsShouldProcess)]
     param()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Restart computer') })
     if ($targetPCs.Count -eq 0) { return }
 
@@ -749,7 +822,7 @@ function Disconnect-User {
     [CmdletBinding()]
     param()
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     Invoke-LabPcCommand -ComputerName $selectedLab.PcNames -ScriptBlock ${function:Invoke-LabSessionLogoff} -ShowProgress
 }
 
@@ -777,7 +850,7 @@ function New-LabUser {
       [string]$UserName
     )
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Create local user '$UserName'") })
     if ($targetPCs.Count -eq 0) { return }
 
@@ -836,7 +909,7 @@ function Remove-LabUser {
       [string]$UserName
     )
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Remove local user '$UserName' and its profile") })
     if ($targetPCs.Count -eq 0) { return }
 
@@ -895,7 +968,7 @@ function Set-LabUser {
         [string]$AccountType
     )
 
-    Test-Lab
+    if (-not (Test-Lab)) { return }
     $changes = @(
         if ($SetPassword) { 'change password' }
         if ($AccountType) { "set account type to $AccountType" }

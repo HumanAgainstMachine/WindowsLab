@@ -1,135 +1,88 @@
 # WindowsLab PowerShell Module
 
-**WindowsLab** is a PowerShell module designed to simplify the administration of computer labs with Windows PCs (10 or 11) connected to the same LAN.
+WindowsLab lets a **LabAdmin** manage Windows 10 and 11 computers on the same LAN from one **AdminPC**. A **LabPC** is a computer in the selected lab. A **LabUser** is a local account, such as `Student`, that the administrator manages across those PCs.
 
-## Key Features
+## Prepare the lab
 
-- Start, restart, or stop all PCs remotely
-- Synchronize date and time across all PCs
-- Create and manage generic user accounts
-- Update passwords for generic accounts
-- Disconnect users from all PCs
-- Deploy files to all PCs
+On each LabPC, set the lab network profile to **Private** and enable PowerShell remoting from an elevated Windows PowerShell session. Use computer names that the AdminPC can resolve.
 
-**Note**: A **generic account** is a local account that exists on all lab PCs with identical username and password, typically used for standard, non-administrative purposes.
+```powershell
+Enable-PSRemoting
+```
 
-## Terminology
+For the workgroup setup used in this project, create a local administrator account on each PC with the same username and password. Sign in on the AdminPC with that account. Add the LabPC names to the AdminPC's trusted hosts from an elevated Windows PowerShell session, using your lab's names in the command below.
 
-**AdminPC**:  
-The single administrator PC used for lab management.
+```powershell
+Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'PC01,PC02,PC03' -Concatenate
+```
 
-**LabPC**:  
-PCs used by lab users (e.g., students) with similar hardware and software configurations.
+The optional setup script uses WinGet to install PowerShell 7, sets network profiles to Private and enables remoting when it finds a single private connection. Run it on each PC from the repository root in an elevated Windows PowerShell session. [GettingLabReady.ps1](GettingLabReady.ps1)
 
-**LabAdmin**:  
-An administrator local account present on both the AdminPC and all LabPCs, configured with identical username and password across all machines.
+```powershell
+.\GettingLabReady.ps1
+```
 
-**LabUser**:  
-Generic accounts for lab users present on each LabPC. Multiple accounts can exist with usernames like *Student*, *Teacher*, or *User*.
+## Load the module on the AdminPC
 
-**Note**: In addition to **LabAdmin** and **LabUser** accounts, other account types can exist, such as personal user accounts or specialized administrator accounts for different tasks.
+Open **PowerShell 7.1 or later** as administrator. To use the version in this repository, run these commands from its root directory. The module manifest requires `NtpTime` 1.1 or later.
 
-## Lab Setup Prerequisites
+```powershell
+Install-Module -Name NtpTime -MinimumVersion 1.1 -Scope CurrentUser
+Import-Module .\WindowsLab\WindowsLab.psd1
+Get-Command -Module WindowsLab
+```
 
-Before installing WindowsLab, follow these steps:
+To install the release published on PowerShell Gallery, use `Install-Module -Name WindowsLab -Scope CurrentUser`. [WindowsLab on PowerShell Gallery](https://www.powershellgallery.com/packages/WindowsLab)
 
-1. Create the **LabAdmin** account on both the *AdminPC* and all *LabPCs*:
-   - Use identical username and password across all machines
-   - Grant administrator privileges
-   - Example username: LabAdmin
+## Create and select a lab
 
-2. For easier management, rename LabPCs using a numbered system (e.g., PC01, PC02, PC03). While optional, this naming convention simplifies lab administration.
+```powershell
+New-Lab -LabName 'Language Lab' -LabPcNames 'PC01','PC02','PC03'
+Select-Lab -LabName 'Language Lab'
+Show-LabPc
+Test-LabPcPrompt
+```
 
-### Configuration Steps
+`New-Lab` selects the first lab automatically. Use `Select-Lab` to switch between labs. The AdminPC stores the inventory, MAC addresses and selection for the current Windows user in `%APPDATA%\WindowsLab\new_config.json`.
 
-1. On each PC, log in to the **LabAdmin** account and complete these tasks:
-   - Install PowerShell 7 or higher
-   - Set the network to "Private" in Windows settings
-   - Open PowerShell as Administrator and run:  
-     ```powershell
-     Enable-PSRemoting
-     ```
+## Available commands
 
-2. On the **AdminPC** only, perform the above steps plus:
-   ```powershell
-   Set-Item -Path WSMan:\localhost\client\TrustedHosts -Value *
-   ```
+| Command | What it does |
+| --- | --- |
+| `New-Lab` | Creates a named lab with an ordered list of computer names. |
+| `Show-Lab` | Lists the labs and marks the selected one. |
+| `Select-Lab` | Selects a lab by name. |
+| `Show-LabPc` | Lists the selected lab's computers and saved MAC addresses. |
+| `Remove-Lab` | Removes a lab from the inventory. Select another lab first if the one to remove is active. |
+| `Test-LabPcPrompt` | Checks whether each LabPC answers a WinRM identification request. |
+| `Get-LabMac` | Saves the MAC address when it finds one active Ethernet adapter. Keeps the previous address if discovery fails or is ambiguous. |
+| `Start-LabPc` | Sends a Wake-on-LAN packet for each PC with a saved MAC address. Enable wired Wake-on-LAN on the LabPCs and run `Get-LabMac` while they are online. |
+| `Stop-LabPc` | Requests an immediate forced shutdown on each LabPC. |
+| `Restart-LabPc` | Requests an immediate forced restart on each LabPC. |
+| `Sync-LabPcDate` | Sets the AdminPC clock from NTP, then sends that time to the LabPCs. |
+| `Disconnect-User` | Logs off the user sessions found on each LabPC. |
+| `New-LabUser` | Creates a local standard account with a blank, non-expiring password. |
+| `Set-LabUser` | Changes a LabUser's password, account type (`StandardUser` or `Administrator`), or both. |
+| `Remove-LabUser` | Logs off the named user's sessions, removes the local account, then removes its Windows profile if present. |
 
-**Note**: You can automate the configuration steps using the *GettingLabReady.ps1* script:
+To preview an account change, use `-WhatIf`. When you run the change, the AdminPC prompts once for the new password.
 
-1. Download the script from this repository
-2. Open Windows PowerShell as administrator
-3. Navigate to the script's directory
-4. Execute:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File GettingLabReady.ps1
-   ```
+```powershell
+Set-LabUser -UserName Student -SetPassword -AccountType StandardUser -WhatIf
+```
 
-**Security Warning**: Ensure the AdminPC is properly secured and use a strong, unique password for the LabAdmin account.
+## Read the results
 
-## Module Installation
+The AdminPC groups replies in the order shown by `Show-LabPc`. Each line gives the computer name, status and detail. When a command has multiple steps, such as changing a password and a role, each step can have its own result.
 
-WindowsLab requires the [NtpTime](https://www.powershellgallery.com/packages/Ntptime) module for internet time synchronization. Install both modules on the AdminPC only.
+```text
+PC01 OK WinRM responded.
+PC02 Failed Access denied. (0x80070005)
+PC03 No response WinRM connection failed. (0x80338012)
+```
 
-1. Log in as **LabAdmin** on the AdminPC
-2. Install the required modules:
-   ```powershell
-   Install-Module -Name NtpTime
-   Install-Module -Name WindowsLab
-   ```
-3. Restart your PowerShell session to ensure the modules are properly loaded and verify the installation:
-   ```powershell
-   Get-Command -Module WindowsLab
-   ```
-   A list of available cmdlets indicates successful installation.
+`No response` means the AdminPC received no result from that LabPC. When Windows supplies a cause, the summary includes it and, when available, the diagnostic code. `Shutdown requested.`, `Restart requested.` and `Wake-on-LAN packet sent.` describe the action that the command could confirm.
 
-## Available Cmdlets
-
-- `Disconnect-User`  
-Disconnects all active users from LabPCs.
-
-- `Deploy-Item`  
-Deploys files or folders to specified LabUser desktops across all LabPCs.
-
-- `New-LabUser`  
-Creates new generic accounts (LabUsers) on all LabPCs.
-
-- `Remove-LabUser`  
-Removes specified generic accounts from all LabPCs.
-
-- `Set-LabUser`  
-Updates LabUser passwords and privileges across all LabPCs.
-
-- `Start-LabPc`  
-Powers on all WoL-capable LabPCs simultaneously.
-
-- `Stop-LabPc`  
-Shuts down or restarts all LabPCs. Can schedule daily automatic shutdowns.
-
-- `Sync-LabPcDate`  
-Synchronizes date and time across all LabPCs using internet time servers.
-
-- `Test-LabPcPrompt`  
-Verifies remote command connectivity between AdminPC and LabPCs.
-
-- `Set-LabPcName`  
-Launches a GUI for managing multiple labs, where you can define LabPC names and discover their MAC addresses. The stored configuration enables other cmdlets to identify lab PCs and supports WoL functionality.
-
-## Technical Overview
-
-The AdminPC collects results from the LabPCs and displays them in the order listed by `Show-LabPc`. If a remote request receives no reply, the summary shows `No response`. When `Set-LabUser` changes both a password and an account type, each change gets its own line.
-
-## Wake-on-LAN (WoL) Support
-
-WoL enables remote power-on functionality via wired Ethernet. It's preferred over Wake-on-Wireless LAN (WoWLAN) for:
-- Higher reliability
-- Better security
-- Broader hardware compatibility
-
-To use the Start-LabPC cmdlet's WoL features:
-1. Verify WoL support in each LabPC's BIOS/UEFI settings
-2. Enable WoL if supported
-
-## Usage Note
+## Usage note
 
 I developed and actively use this module to manage computer labs at the school where I work as an IT assistant.

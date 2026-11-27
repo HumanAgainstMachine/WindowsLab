@@ -18,6 +18,55 @@ Describe 'WindowsLab' {
         $env:APPDATA = $originalAppData
     }
 
+    Context 'Lab selection' {
+        BeforeEach {
+            if (Test-Path $configFile) { Remove-Item -LiteralPath $configFile }
+            Import-Module $manifest -Force
+            Mock Write-Terminal -ModuleName WindowsLab {}
+            Mock Invoke-Command -ModuleName WindowsLab { throw 'Unexpected remote command' }
+            Mock Read-Host -ModuleName WindowsLab { throw 'Unexpected password prompt' }
+            Mock Set-Date -ModuleName WindowsLab { throw 'Unexpected clock change' }
+            Mock Get-NtpTime -ModuleName WindowsLab { throw 'Unexpected time query' }
+        }
+
+        It '<Command> returns to its calling loop when no lab is selected' -ForEach @(
+            @{ Command = 'Show-Lab'; Options = @{} }
+            @{ Command = 'Show-LabPc'; Options = @{} }
+            @{ Command = 'Select-Lab'; Options = @{ LabName = 'Empty' } }
+            @{ Command = 'Remove-Lab'; Options = @{ LabName = 'Empty' } }
+            @{ Command = 'Get-LabMac'; Options = @{} }
+            @{ Command = 'Test-LabPcPrompt'; Options = @{} }
+            @{ Command = 'Sync-LabPcDate'; Options = @{} }
+            @{ Command = 'Start-LabPc'; Options = @{} }
+            @{ Command = 'Stop-LabPc'; Options = @{} }
+            @{ Command = 'Restart-LabPc'; Options = @{} }
+            @{ Command = 'Disconnect-User'; Options = @{} }
+            @{ Command = 'New-LabUser'; Options = @{ UserName = 'Student' } }
+            @{ Command = 'Remove-LabUser'; Options = @{ UserName = 'Student' } }
+            @{ Command = 'Set-LabUser'; Options = @{ UserName = 'Student'; SetPassword = $true } }
+        ) {
+            $completed = foreach ($iteration in 1, 2) {
+                & $Command @Options
+                $iteration
+            }
+            $completed | Should -BeExactly @(1, 2)
+            Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 2 -ParameterFilter { $Text[0] -eq 'Lab not found' }
+            Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 2 -ParameterFilter { $Text[0] -eq 'Run New-Lab to create a lab' }
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Read-Host -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Get-NtpTime -ModuleName WindowsLab -Exactly -Times 0
+            (Test-Path $configFile) | Should -BeFalse
+        }
+
+        It 'can create the first lab after a guarded command and keep using the same session' {
+            Show-Lab
+            New-Lab -LabName 'First lab' -LabPcNames PC01
+            Show-LabPc
+            Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter { $Text[0] -eq 'PC01' }
+            (& (Get-Module WindowsLab) { Test-Lab }) | Should -BeTrue
+        }
+    }
+
     Context 'PC and account operations' {
         BeforeEach {
             Write-TestLab @('PC01', 'PC02') @('02-00-00-00-00-01', '02-00-00-00-00-02')
@@ -139,6 +188,68 @@ Describe 'WindowsLab' {
                 'PC03 | OK | WinRM responded.'
                 'desk.lab.test | Failed | WinRM check failed.'
                 'PC02 | OK | WinRM responded.'
+            )
+        }
+
+        It 'gives probes and remote commands the same diagnosis for localized WSMan faults' {
+            InModuleScope WindowsLab {
+                function script:Get-TestFault ($ComputerName) {
+                    $code = switch ($ComputerName) {
+                        'PC03'          { '2147942405' } # HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)
+                        'desk.lab.test' { '-2144108526' } # WSMan cannot connect
+                        'PC02'          { '0x80072EE2' } # WinHTTP timeout
+                    }
+                    $fault = "<f:WSManFault xmlns:f='http://schemas.microsoft.com/wbem/wsman/1/wsmanfault' Code='$code'><f:Message>Dettaglio locale</f:Message></f:WSManFault>"
+                    [System.Management.Automation.ErrorRecord]::new(
+                        [InvalidOperationException]::new($fault), 'WsManError', 'InvalidOperation', $ComputerName)
+                }
+                function script:Test-WSMan {
+                    [CmdletBinding()] param($ComputerName)
+                    $PSCmdlet.WriteError((Get-TestFault $ComputerName))
+                }
+                function script:Invoke-Command {
+                    [CmdletBinding()] param($ComputerName, $ScriptBlock, $ArgumentList)
+                    foreach ($pc in $ComputerName) { $PSCmdlet.WriteError((Get-TestFault $pc)) }
+                }
+            }
+            $expected = @(
+                'PC03 | Failed | Access denied. (0x80070005)'
+                'desk.lab.test | No response | WinRM connection failed. (0x80338012)'
+                'PC02 | No response | WinRM request timed out. (0x80072EE2)'
+            )
+            @(Test-LabPcPrompt) | Should -BeExactly $expected
+            @(Stop-LabPc) | Should -BeExactly $expected
+        }
+
+        It 'uses remoting identifiers, nested exceptions and unknown Windows fault codes' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                Write-Error -Message 'Localized logon error' -ErrorId 'LogonFailure,PSSessionStateBroken' -TargetObject 'PC02' -ErrorAction Continue
+                $record = [System.Management.Automation.ErrorRecord]::new(
+                    [InvalidOperationException]::new('Outer message', [ComponentModel.Win32Exception]::new(12007)),
+                    'WsManError', 'InvalidOperation', 'desk.lab.test')
+                Write-Error -ErrorRecord $record -ErrorAction Continue
+                $unknown = [System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('Outer message'),
+                    'WsManError', 'InvalidOperation', 'PC03')
+                $unknown.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('<WSManFault Code="0x8033FFFF">Unknown localized detail</WSManFault>')
+                Write-Error -ErrorRecord $unknown -ErrorAction Continue
+            }
+            @(Restart-LabPc) | Should -BeExactly @(
+                'PC03 | Failed | Remote command failed. (0x8033FFFF)'
+                'desk.lab.test | No response | Computer name could not be resolved. (WsManError)'
+                'PC02 | Failed | WinRM authentication failed. (LogonFailure)'
+            )
+        }
+
+        It 'keeps an application timeout distinct from a WinRM failure' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                $record = [System.Management.Automation.ErrorRecord]::new(
+                    [TimeoutException]::new('Application did not finish'), 'ApplicationTimeout', 'OperationTimeout', 'PC03')
+                Write-Error -ErrorRecord $record -ErrorAction Continue
+            }
+            @(Restart-LabPc) | Should -BeExactly @(
+                'PC03 | Failed | Remote command failed. (ApplicationTimeout)'
+                'desk.lab.test | No response'
+                'PC02 | No response'
             )
         }
 
