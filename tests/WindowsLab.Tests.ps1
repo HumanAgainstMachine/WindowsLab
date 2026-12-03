@@ -270,6 +270,114 @@ Describe 'WindowsLab' {
         }
     }
 
+    Context 'Temporary LabPC status' {
+        BeforeEach {
+            Write-TestLab @('PC03', 'desk.lab.test', 'PC02') @()
+            Import-Module $manifest -Force
+            $events = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Terminal -ModuleName WindowsLab {
+                if ($ReplaceLine -and -not $Text) { $events.Add('Clear'); return }
+                if ($ReplaceLine) { $events.Add("Live $($Text -join ' ') [$($ForegroundColor -join ',')]"); return }
+                $events.Add("Summary $($Text -join ' | ')")
+            }
+        }
+
+        It '<Command> shows each first result on arrival and keeps later results in the summary' -ForEach @(
+            @{ Command = 'Sync-LabPcDate' }
+            @{ Command = 'Disconnect-User' }
+        ) {
+            Mock Get-NtpTime -ModuleName WindowsLab { [pscustomobject]@{ NtpTime = [datetime]'2025-01-01' } }
+            Mock Set-Date -ModuleName WindowsLab {}
+            Mock Invoke-Command -ModuleName WindowsLab {
+                [pscustomobject]@{ PSComputerName = 'DESK.LAB.TEST'; ComputerName = 'DESK01'; Status = 'OK'; Detail = 'First task.' }
+                $events.Add('Waiting for next reply')
+                [pscustomobject]@{ PSComputerName = 'PC02'; Status = 'Warning'; Detail = 'Check session.' }
+                [pscustomobject]@{ PSComputerName = 'desk.lab.test'; Status = 'Failed'; Detail = 'Second task.' }
+            }
+            & $Command
+            if ($Command -eq 'Sync-LabPcDate') {
+                $events[0] | Should -BeLike 'Summary AdminPC | OK | *'
+                $events.RemoveAt(0)
+            }
+            $events.ToArray() | Should -BeExactly @(
+                'Live desk.lab.test OK [DarkYellow,DarkGreen]'
+                'Waiting for next reply'
+                'Live PC02 Warning [DarkYellow,Yellow]'
+                'Clear'
+                'Summary PC03 | No response'
+                'Summary desk.lab.test | OK | First task.'
+                'Summary desk.lab.test | Failed | Second task.'
+                'Summary PC02 | Warning | Check session.'
+            )
+        }
+
+        It 'updates after each probe, including a timeout, before starting the next PC' {
+            InModuleScope WindowsLab {
+                function script:Test-WSMan { [CmdletBinding()] param($ComputerName) }
+            }
+            Mock Test-WSMan -ModuleName WindowsLab {
+                $events.Add("Probe $ComputerName")
+                switch ($ComputerName) {
+                    'desk.lab.test' { Write-Error -Message 'Timed out' -ErrorId WinRMOperationTimeout -ErrorAction Stop }
+                    'PC02'          { Write-Error -Message 'Denied' -ErrorId AccessDenied -ErrorAction Stop }
+                }
+            }
+            Test-LabPcPrompt
+            $events.ToArray() | Should -BeExactly @(
+                'Probe PC03'
+                'Live PC03 OK [DarkYellow,DarkGreen]'
+                'Probe desk.lab.test'
+                'Live desk.lab.test No response [DarkYellow,DarkRed]'
+                'Probe PC02'
+                'Live PC02 Failed [DarkYellow,DarkRed]'
+                'Clear'
+                'Summary PC03 | OK | WinRM responded.'
+                'Summary desk.lab.test | No response | WinRM request timed out. (WinRMOperationTimeout)'
+                'Summary PC02 | Failed | Access denied. (AccessDenied)'
+            )
+        }
+
+        It 'shows an attributed WinRM error once and leaves unassigned errors in the summary' {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                Write-Error -Message 'Denied' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'PC02' -ErrorAction Continue
+                Write-Error -Message 'Denied again' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'pc02' -ErrorAction Continue
+                throw 'Unattributed batch error'
+            }
+            Disconnect-User
+            $events.ToArray() | Should -BeExactly @(
+                'Live PC02 Failed [DarkYellow,DarkRed]'
+                'Clear'
+                'Summary PC03 | No response'
+                'Summary desk.lab.test | No response'
+                'Summary PC02 | Failed | Access denied. (AccessDenied)'
+                'Summary PC02 | Failed | Access denied. (AccessDenied)'
+                'Summary [WinRM] | Failed | Remote command failed.'
+            )
+        }
+
+        It 'prints just the summary when no PC returns a result' {
+            Mock Invoke-Command -ModuleName WindowsLab {}
+            Disconnect-User
+            $events.ToArray() | Should -BeExactly @(
+                'Summary PC03 | No response'
+                'Summary desk.lab.test | No response'
+                'Summary PC02 | No response'
+            )
+        }
+
+        It 'clears a visible status if result collection terminates early' {
+            {
+                InModuleScope WindowsLab {
+                    Write-LabPcSummary -ComputerName PC03 -ShowProgress -ReceiveResult {
+                        [pscustomobject]@{ ComputerName = 'PC03'; Status = 'OK'; Detail = 'First task.' }
+                        throw 'Interrupted test collection'
+                    }
+                }
+            } | Should -Throw '*Interrupted test collection*'
+            $events.ToArray() | Should -BeExactly @('Live PC03 OK [DarkYellow,DarkGreen]', 'Clear')
+        }
+    }
+
     Context 'Client results' {
         BeforeAll {
             function Invoke-TestClient ($ClientBlock, $ClientArguments) {

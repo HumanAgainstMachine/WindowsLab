@@ -73,6 +73,8 @@ Set-LabUser -UserName Student -SetPassword -AccountType StandardUser -WhatIf
 
 ## Read the results
 
+On terminals that support in-place updates, `Sync-LabPcDate`, `Disconnect-User` and `Test-LabPcPrompt` show a temporary line on the AdminPC. Each LabPC updates it once with its configured name and first status, such as `PC07 OK`. For `Test-LabPcPrompt`, the update appears as soon as each check finishes, including a timeout. The line clears before the full summary appears.
+
 The AdminPC groups replies in the order shown by `Show-LabPc`. Each line gives the computer name, status and detail. When a command has multiple steps, such as changing a password and a role, each step can have its own result.
 
 ```text

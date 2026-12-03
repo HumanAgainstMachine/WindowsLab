@@ -38,6 +38,8 @@ function Write-Terminal {
     <#
     .SYNOPSIS
         [Private] multicolor line writing to terminal
+    .PARAMETER ReplaceLine
+        Overwrite the current terminal line. Call without text to clear it.
     #>
     [CmdletBinding()]
     param (
@@ -55,11 +57,13 @@ function Write-Terminal {
         [switch]$Italic,
         [switch]$Underline,
         
-        [switch]$NoWrap
+        [switch]$NoWrap,
+        [switch]$ReplaceLine
     )
 
     begin {
         $esc = [char]27
+        $lineStart = if ($ReplaceLine) { "`r$esc[2K" } else { '' }
         $fgMap = @{
             'Black'='30'; 'DarkRed'='31'; 'DarkGreen'='32'; 'DarkYellow'='33'
             'DarkBlue'='34'; 'DarkMagenta'='35'; 'DarkCyan'='36'; 'Gray'='37'
@@ -75,13 +79,26 @@ function Write-Terminal {
     }
 
     process {
+        if ($ReplaceLine -and (-not $Host.UI.SupportsVirtualTerminal -or
+                ($Host.Name -eq 'ConsoleHost' -and [Console]::IsOutputRedirected))) { return }
+
         if ($null -eq $Text -or $Text.Count -eq 0 -or ($Text.Count -eq 1 -and $Text[0] -eq '')) {
-            Write-Host ""
+            Write-Host $lineStart -NoNewline:$ReplaceLine
             return
         }
 
+        if ($ReplaceLine) {
+            # Keep the trailing status visible when a long endpoint name would fill the line.
+            $Text = $Text -replace '\p{Cc}', ' '
+            $width = $Host.UI.RawUI.WindowSize.Width
+            $excess = ($Text -join ' ').Length - $width
+            if ($width -gt 0 -and $excess -gt 0) {
+                $keep = [Math]::Max(0, $Text[0].Length - $excess - 1)
+                $Text[0] = $Text[0].Substring(0, $keep) + '…'
+            }
+        }
+
         $outputString = ""
-        $visibleLength = 0
         $styleCodes = @()
         if ($Italic)    { $styleCodes += '3' }
         if ($Underline) { $styleCodes += '4' }
@@ -109,20 +126,18 @@ function Write-Terminal {
 
             # Add space separator for multiple array elements
             if ($i -gt 0) { 
-                $outputString += " " 
-                $visibleLength += 1
+                $outputString += " "
             }
 
             $outputString += "${sequence}$($Text[$i])${reset}"
-            $visibleLength += $Text[$i].Length
         }
 
         # Handle -NoWrap (Truncation)
-        $prefix = if ($NoWrap) { "$esc[?7l" } else { "" }
-        $suffix = if ($NoWrap) { "$esc[?7h" } else { "" }
+        $prefix = if ($NoWrap -or $ReplaceLine) { "$esc[?7l" } else { "" }
+        $suffix = if ($NoWrap -or $ReplaceLine) { "$esc[?7h" } else { "" }
 
         # Print final string
-        Write-Host "${prefix}${outputString}${suffix}"
+        Write-Host "${lineStart}${prefix}${outputString}${suffix}" -NoNewline:$ReplaceLine
     }
 }
 
@@ -209,40 +224,59 @@ function Get-LabWinRMError {
 }
 
 function Write-LabPcSummary {
-    param([string[]]$ComputerName, [object[]]$Result)
+    param(
+        [string[]]$ComputerName,
+        [object[]]$Result,
+        [scriptblock]$ReceiveResult = { $Result },
+        [switch]$ShowProgress
+    )
 
+    $colors = @{ OK = 'DarkGreen'; Unchanged = 'Yellow'; Warning = 'Yellow'; Skipped = 'Yellow'
+                 Failed = 'DarkRed'; 'No response' = 'DarkRed' }
     $byPC = [ordered]@{}
     $replied = @{}
     foreach ($pc in $ComputerName) {
         $byPC[$pc] = [System.Collections.Generic.List[object]]::new()
     }
-    foreach ($item in $Result) {
-        if ($item -is [System.Management.Automation.ErrorRecord]) {
-            # Connection errors can occur before a client has returned any objects.
-            $pc = @($item.OriginInfo.PSComputerName, $item.PSComputerName, $item.TargetObject.ComputerName,
-                    $item.TargetObject, $item.CategoryInfo.TargetName) |
-                Where-Object { $_ -is [string] -and $byPC.Contains($_) } | Select-Object -First 1
-            if (-not $pc -and $ComputerName.Count -eq 1) { $pc = $ComputerName[0] }
-            $row = Get-LabWinRMError -ErrorRecord $item -ComputerName $pc
+    $progressShown = $false
+    try {
+        & $ReceiveResult | ForEach-Object {
+            $item = $_
+            if ($null -eq $item) { return }
+            if ($item -is [System.Management.Automation.ErrorRecord]) {
+                # Connection errors can occur before a client has returned any objects.
+                $pc = @($item.OriginInfo.PSComputerName, $item.PSComputerName, $item.TargetObject.ComputerName,
+                        $item.TargetObject, $item.CategoryInfo.TargetName) |
+                    Where-Object { $_ -is [string] -and $byPC.Contains($_) } | Select-Object -First 1
+                if (-not $pc -and $ComputerName.Count -eq 1) { $pc = $ComputerName[0] }
+                $row = Get-LabWinRMError -ErrorRecord $item -ComputerName $pc
+            }
+            else {
+                $row = $item
+                # PSComputerName identifies the requested endpoint, including aliases and FQDNs.
+                $pc = if ($row.PSComputerName) { $row.PSComputerName } else { $row.ComputerName }
+                if ($pc -and $row.Status -ne 'No response') { $replied[$pc] = $true }
+            }
+            if (-not $pc -or -not $byPC.Contains($pc)) {
+                $pc = '[WinRM]'
+                if (-not $byPC.Contains($pc)) { $byPC[$pc] = [System.Collections.Generic.List[object]]::new() }
+            }
+            elseif ($ShowProgress -and $byPC[$pc].Count -eq 0) {
+                # WinRM can return a different casing for the configured endpoint.
+                $name = @($ComputerName -eq $pc)[0]
+                $progressShown = $true
+                $null = Write-Terminal -Text $name, $row.Status -ForegroundColor DarkYellow, $colors[$row.Status] -ReplaceLine
+            }
+            $byPC[$pc].Add($row)
         }
-        else {
-            $row = $item
-            # PSComputerName identifies the requested endpoint, including aliases and FQDNs.
-            $pc = if ($row.PSComputerName) { $row.PSComputerName } else { $row.ComputerName }
-            if ($pc -and $row.Status -ne 'No response') { $replied[$pc] = $true }
-        }
-        if (-not $pc -or -not $byPC.Contains($pc)) {
-            $pc = '[WinRM]'
-            if (-not $byPC.Contains($pc)) { $byPC[$pc] = [System.Collections.Generic.List[object]]::new() }
-        }
-        $byPC[$pc].Add($row)
+    }
+    finally {
+        if ($progressShown) { $null = Write-Terminal -ReplaceLine }
     }
 
-    $colors = @{ OK = 'DarkGreen'; Unchanged = 'Yellow'; Warning = 'Yellow'; Skipped = 'Yellow'
-                 Failed = 'DarkRed'; 'No response' = 'DarkRed' }
     foreach ($pc in $byPC.Keys) {
         if ($byPC[$pc].Count -eq 0) {
-            Write-Terminal -Text $pc, 'No response' -ForegroundColor DarkYellow, DarkRed
+            Write-Terminal -Text $pc, 'No response' -ForegroundColor DarkYellow, $colors['No response']
         }
         foreach ($row in $byPC[$pc]) {
             $status = $row.Status
@@ -259,28 +293,14 @@ function Invoke-LabPcCommand {
     param([string[]]$ComputerName, [scriptblock]$ScriptBlock, [object[]]$ArgumentList = @(), [switch]$ShowProgress)
     if (-not $ComputerName) { return }
 
-    $results = [System.Collections.Generic.List[object]]::new()
-    $responded = @{}
-    try {
-        Invoke-Command -ComputerName $ComputerName -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -ErrorAction Continue 2>&1 |
-            ForEach-Object {
-                $results.Add($_)
-                if ($ShowProgress -and $_.PSComputerName -and -not $responded.ContainsKey($_.PSComputerName)) {
-                    $responded[$_.PSComputerName] = $true
-                    Write-Host '=' -NoNewline -ForegroundColor Yellow
-                }
-            }
-    }
-    catch {
-        $results.Add($_)
-    }
-    finally {
-        if ($responded.Count) {
-            $esc = [char]27
-            Write-Host "$($esc)[1K$($esc)[G" -NoNewline
+    Write-LabPcSummary -ComputerName $ComputerName -ShowProgress:$ShowProgress -ReceiveResult {
+        try {
+            Invoke-Command -ComputerName $ComputerName -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -ErrorAction Continue 2>&1
+        }
+        catch {
+            $_
         }
     }
-    Write-LabPcSummary -ComputerName $ComputerName -Result $results.ToArray()
 }
 
 function Invoke-LabSessionLogoff {
@@ -667,16 +687,17 @@ function Test-LabPcPrompt {
     param ()
 
     if (-not (Test-Lab)) { return }
-    $rows = foreach ($pc in $selectedLab.PcNames) {
-        try {
-            Test-WSMan -ComputerName $pc -ErrorAction Stop | Out-Null
-            [pscustomobject]@{ ComputerName = $pc; Status = 'OK'; Detail = 'WinRM responded.' }
-        }
-        catch {
-            Get-LabWinRMError -ErrorRecord $_ -ComputerName $pc -Probe
+    Write-LabPcSummary -ComputerName $selectedLab.PcNames -ShowProgress -ReceiveResult {
+        foreach ($pc in $selectedLab.PcNames) {
+            try {
+                Test-WSMan -ComputerName $pc -ErrorAction Stop | Out-Null
+                [pscustomobject]@{ ComputerName = $pc; Status = 'OK'; Detail = 'WinRM responded.' }
+            }
+            catch {
+                Get-LabWinRMError -ErrorRecord $_ -ComputerName $pc -Probe
+            }
         }
     }
-    Write-LabPcSummary -ComputerName $selectedLab.PcNames -Result $rows
 }
 
 function Sync-LabPcDate {
