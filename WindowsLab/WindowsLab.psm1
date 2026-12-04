@@ -38,8 +38,8 @@ function Write-Terminal {
     <#
     .SYNOPSIS
         [Private] multicolor line writing to terminal
-    .PARAMETER ReplaceLine
-        Overwrite the current terminal line. Call without text to clear it.
+    .PARAMETER ProgressLine
+        Append text to the temporary progress line. Call without text to clear it.
     #>
     [CmdletBinding()]
     param (
@@ -58,12 +58,11 @@ function Write-Terminal {
         [switch]$Underline,
         
         [switch]$NoWrap,
-        [switch]$ReplaceLine
+        [switch]$ProgressLine
     )
 
     begin {
         $esc = [char]27
-        $lineStart = if ($ReplaceLine) { "`r$esc[2K" } else { '' }
         $fgMap = @{
             'Black'='30'; 'DarkRed'='31'; 'DarkGreen'='32'; 'DarkYellow'='33'
             'DarkBlue'='34'; 'DarkMagenta'='35'; 'DarkCyan'='36'; 'Gray'='37'
@@ -79,23 +78,13 @@ function Write-Terminal {
     }
 
     process {
-        if ($ReplaceLine -and (-not $Host.UI.SupportsVirtualTerminal -or
+        if ($ProgressLine -and (-not $Host.UI.SupportsVirtualTerminal -or
                 ($Host.Name -eq 'ConsoleHost' -and [Console]::IsOutputRedirected))) { return }
 
         if ($null -eq $Text -or $Text.Count -eq 0 -or ($Text.Count -eq 1 -and $Text[0] -eq '')) {
-            Write-Host $lineStart -NoNewline:$ReplaceLine
+            if ($ProgressLine) { Write-Host "`r$esc[2K" -NoNewline }
+            else { Write-Host '' }
             return
-        }
-
-        if ($ReplaceLine) {
-            # Keep the trailing status visible when a long endpoint name would fill the line.
-            $Text = $Text -replace '\p{Cc}', ' '
-            $width = $Host.UI.RawUI.WindowSize.Width
-            $excess = ($Text -join ' ').Length - $width
-            if ($width -gt 0 -and $excess -gt 0) {
-                $keep = [Math]::Max(0, $Text[0].Length - $excess - 1)
-                $Text[0] = $Text[0].Substring(0, $keep) + '…'
-            }
         }
 
         $outputString = ""
@@ -133,11 +122,11 @@ function Write-Terminal {
         }
 
         # Handle -NoWrap (Truncation)
-        $prefix = if ($NoWrap -or $ReplaceLine) { "$esc[?7l" } else { "" }
-        $suffix = if ($NoWrap -or $ReplaceLine) { "$esc[?7h" } else { "" }
+        $prefix = if ($NoWrap -or $ProgressLine) { "$esc[?7l" } else { "" }
+        $suffix = if ($NoWrap -or $ProgressLine) { "$esc[?7h" } else { "" }
 
         # Print final string
-        Write-Host "${lineStart}${prefix}${outputString}${suffix}" -NoNewline:$ReplaceLine
+        Write-Host "${prefix}${outputString}${suffix}" -NoNewline:$ProgressLine
     }
 }
 
@@ -262,16 +251,14 @@ function Write-LabPcSummary {
                 if (-not $byPC.Contains($pc)) { $byPC[$pc] = [System.Collections.Generic.List[object]]::new() }
             }
             elseif ($ShowProgress -and $byPC[$pc].Count -eq 0) {
-                # WinRM can return a different casing for the configured endpoint.
-                $name = @($ComputerName -eq $pc)[0]
                 $progressShown = $true
-                $null = Write-Terminal -Text $name, $row.Status -ForegroundColor DarkYellow, $colors[$row.Status] -ReplaceLine
+                $null = Write-Terminal -Text '=' -ForegroundColor Yellow -ProgressLine
             }
             $byPC[$pc].Add($row)
         }
     }
     finally {
-        if ($progressShown) { $null = Write-Terminal -ReplaceLine }
+        if ($progressShown) { $null = Write-Terminal -ProgressLine }
     }
 
     foreach ($pc in $byPC.Keys) {

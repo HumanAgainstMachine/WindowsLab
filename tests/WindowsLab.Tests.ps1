@@ -270,19 +270,19 @@ Describe 'WindowsLab' {
         }
     }
 
-    Context 'Temporary LabPC status' {
+    Context 'LabPC progress markers' {
         BeforeEach {
             Write-TestLab @('PC03', 'desk.lab.test', 'PC02') @()
             Import-Module $manifest -Force
             $events = [System.Collections.Generic.List[string]]::new()
             Mock Write-Terminal -ModuleName WindowsLab {
-                if ($ReplaceLine -and -not $Text) { $events.Add('Clear'); return }
-                if ($ReplaceLine) { $events.Add("Live $($Text -join ' ') [$($ForegroundColor -join ',')]"); return }
+                if ($ProgressLine -and -not $Text) { $events.Add('Clear'); return }
+                if ($ProgressLine) { $events.Add("Marker $Text [$ForegroundColor]"); return }
                 $events.Add("Summary $($Text -join ' | ')")
             }
         }
 
-        It '<Command> shows each first result on arrival and keeps later results in the summary' -ForEach @(
+        It '<Command> adds one marker per responding PC and keeps every result in the summary' -ForEach @(
             @{ Command = 'Sync-LabPcDate' }
             @{ Command = 'Disconnect-User' }
         ) {
@@ -300,9 +300,9 @@ Describe 'WindowsLab' {
                 $events.RemoveAt(0)
             }
             $events.ToArray() | Should -BeExactly @(
-                'Live desk.lab.test OK [DarkYellow,DarkGreen]'
+                'Marker = [Yellow]'
                 'Waiting for next reply'
-                'Live PC02 Warning [DarkYellow,Yellow]'
+                'Marker = [Yellow]'
                 'Clear'
                 'Summary PC03 | No response'
                 'Summary desk.lab.test | OK | First task.'
@@ -311,7 +311,7 @@ Describe 'WindowsLab' {
             )
         }
 
-        It 'updates after each probe, including a timeout, before starting the next PC' {
+        It 'adds a marker after each probe, including a timeout, before starting the next PC' {
             InModuleScope WindowsLab {
                 function script:Test-WSMan { [CmdletBinding()] param($ComputerName) }
             }
@@ -325,11 +325,11 @@ Describe 'WindowsLab' {
             Test-LabPcPrompt
             $events.ToArray() | Should -BeExactly @(
                 'Probe PC03'
-                'Live PC03 OK [DarkYellow,DarkGreen]'
+                'Marker = [Yellow]'
                 'Probe desk.lab.test'
-                'Live desk.lab.test No response [DarkYellow,DarkRed]'
+                'Marker = [Yellow]'
                 'Probe PC02'
-                'Live PC02 Failed [DarkYellow,DarkRed]'
+                'Marker = [Yellow]'
                 'Clear'
                 'Summary PC03 | OK | WinRM responded.'
                 'Summary desk.lab.test | No response | WinRM request timed out. (WinRMOperationTimeout)'
@@ -337,7 +337,7 @@ Describe 'WindowsLab' {
             )
         }
 
-        It 'shows an attributed WinRM error once and leaves unassigned errors in the summary' {
+        It 'adds one marker for repeated errors from one PC and none for an unassigned error' {
             Mock Invoke-Command -ModuleName WindowsLab {
                 Write-Error -Message 'Denied' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'PC02' -ErrorAction Continue
                 Write-Error -Message 'Denied again' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'pc02' -ErrorAction Continue
@@ -345,7 +345,7 @@ Describe 'WindowsLab' {
             }
             Disconnect-User
             $events.ToArray() | Should -BeExactly @(
-                'Live PC02 Failed [DarkYellow,DarkRed]'
+                'Marker = [Yellow]'
                 'Clear'
                 'Summary PC03 | No response'
                 'Summary desk.lab.test | No response'
@@ -365,7 +365,7 @@ Describe 'WindowsLab' {
             )
         }
 
-        It 'clears a visible status if result collection terminates early' {
+        It 'clears the markers if result collection terminates early' {
             {
                 InModuleScope WindowsLab {
                     Write-LabPcSummary -ComputerName PC03 -ShowProgress -ReceiveResult {
@@ -374,7 +374,7 @@ Describe 'WindowsLab' {
                     }
                 }
             } | Should -Throw '*Interrupted test collection*'
-            $events.ToArray() | Should -BeExactly @('Live PC03 OK [DarkYellow,DarkGreen]', 'Clear')
+            $events.ToArray() | Should -BeExactly @('Marker = [Yellow]', 'Clear')
         }
     }
 
