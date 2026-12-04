@@ -85,6 +85,8 @@ PC03 No response WinRM connection failed. (0x80338012)
 
 `No response` means the AdminPC received no result from that LabPC. When Windows supplies a cause, the summary includes it and, when available, the diagnostic code. `Shutdown requested.`, `Restart requested.` and `Wake-on-LAN packet sent.` describe the action that the command could confirm.
 
+`Remove-LabUser` reports one removal result per LabPC. If it logs off a session, the same line mentions the logoff before the account result.
+
 ## Usage note
 
 I developed and actively use this module to manage computer labs at the school where I work as an IT assistant.

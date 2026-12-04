@@ -925,7 +925,8 @@ function Remove-LabUser {
     Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName, $logoffDefinition -ScriptBlock {
         param($UserName, $LogoffDefinition)
         ${function:Invoke-LabSessionLogoff} = $LogoffDefinition
-        Invoke-LabSessionLogoff -UserName $UserName
+        $sessionResults = @(Invoke-LabSessionLogoff -UserName $UserName)
+        $logoffPrefix = if ($sessionResults.Status -contains 'OK') { 'Session logged off. ' } else { '' }
 
         try {
             $localUser = Get-LocalUser -Name $UserName -ErrorAction Stop
@@ -933,10 +934,10 @@ function Remove-LabUser {
         }
         catch {
             if (($_.FullyQualifiedErrorId -split ',', 2)[0] -eq 'UserNotFound') {
-                [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' does not exist." }
+                [pscustomobject]@{ Status = 'Unchanged'; Detail = "${logoffPrefix}User '$UserName' does not exist." }
             }
             else {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "Could not remove user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
+                [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}Could not remove user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
             }
             return
         }
@@ -944,10 +945,10 @@ function Remove-LabUser {
         try {
             Get-CimInstance -Class Win32_UserProfile -ErrorAction Stop |
                 Where-Object { $_.SID -eq $localUser.SID.Value } | Remove-CimInstance -ErrorAction Stop
-            [pscustomobject]@{ Status = 'OK'; Detail = "User '$UserName' removed." }
+            [pscustomobject]@{ Status = 'OK'; Detail = "${logoffPrefix}User '$UserName' removed." }
         }
         catch {
-            [pscustomobject]@{ Status = 'Failed'; Detail = "User '$UserName' was removed, but profile cleanup failed."; ErrorId = $_.FullyQualifiedErrorId }
+            [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}User '$UserName' was removed, but profile cleanup failed."; ErrorId = $_.FullyQualifiedErrorId }
         }
     }
 }

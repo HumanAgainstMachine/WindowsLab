@@ -465,28 +465,62 @@ Describe 'WindowsLab' {
             @(New-LabUser Student) | Should -BeExactly "PC01 | OK | User 'Student' created."
         }
 
-        It 'reports separate logoff and profile cleanup outcomes for the requested user' {
+        It 'reports one removal result when <Case>' -ForEach @(
+            @{ Case = 'two sessions close'; ClosedIds = @('2', '12'); CleanupFails = $false
+               Expected = "OK | Session logged off. User 'Student' removed." }
+            @{ Case = 'one session closes and profile cleanup fails'; ClosedIds = @('12'); CleanupFails = $true
+               Expected = "Failed | Session logged off. User 'Student' was removed, but profile cleanup failed. (ProfileInUse)" }
+            @{ Case = 'neither session closes'; ClosedIds = @(); CleanupFails = $false
+               Expected = "OK | User 'Student' removed." }
+        ) {
+            $attemptedLogoffs = [System.Collections.Generic.List[string]]::new()
             Mock Invoke-Command -ModuleName WindowsLab {
                 function quser.exe {
                     Set-Variable LASTEXITCODE 0 -Scope 1
                     ' USERNAME              SESSIONNAME        ID  STATE'
                     '>Student               console             2  Active'
-                    ' Another user                             12  Disc'
+                    ' Student                                  12  Disc'
+                    ' Another user                             19  Disc'
                 }
                 function logoff.exe {
-                    if ($args[0] -ne '2') { throw 'Unexpected session' }
-                    Set-Variable LASTEXITCODE 0 -Scope 1
+                    $attemptedLogoffs.Add($args[0])
+                    $exitCode = if ($ClosedIds -contains $args[0]) { 0 } else { 5 }
+                    Set-Variable LASTEXITCODE $exitCode -Scope 1
                 }
                 function Get-LocalUser { [pscustomobject]@{ SID = @{ Value = 'test-sid' } } }
                 function Remove-LocalUser {}
                 function Get-CimInstance { [pscustomobject]@{ SID = 'test-sid' } }
-                function Remove-CimInstance { process { throw 'Profile operation failed' } }
+                function Remove-CimInstance {
+                    process {
+                        if ($CleanupFails) { Write-Error -Message 'Profile in use' -ErrorId ProfileInUse -ErrorAction Stop }
+                    }
+                }
                 Invoke-TestClient $ScriptBlock $ArgumentList
             }
-            @(Remove-LabUser Student) | Should -BeExactly @(
-                "PC01 | OK | User 'Student' logged off (session 2)."
-                "PC01 | Failed | User 'Student' was removed, but profile cleanup failed."
-            )
+            @(Remove-LabUser Student) | Should -BeExactly @("PC01 | $Expected")
+            $attemptedLogoffs.ToArray() | Should -BeExactly @('2', '12')
+        }
+
+        It 'omits the session query warning when the account is <Case>' -ForEach @(
+            @{ Case = 'removed'; LookupError = ''; Expected = "OK | User 'OpenDays' removed." }
+            @{ Case = 'absent'; LookupError = 'UserNotFound'; Expected = "Unchanged | User 'OpenDays' does not exist." }
+            @{ Case = 'inaccessible'; LookupError = 'AccessDenied'; Expected = "Failed | Could not remove user 'OpenDays'. (AccessDenied)" }
+        ) {
+            Mock Invoke-Command -ModuleName WindowsLab {
+                function quser.exe {
+                    Set-Variable LASTEXITCODE 1 -Scope 1
+                    'Localized session query message'
+                }
+                function Get-LocalUser {
+                    if ($LookupError) { Write-Error -Message 'Account lookup failed' -ErrorId $LookupError -ErrorAction Stop }
+                    [pscustomobject]@{ SID = @{ Value = 'test-sid' } }
+                }
+                function Remove-LocalUser {}
+                function Get-CimInstance {}
+                function Remove-CimInstance {}
+                Invoke-TestClient $ScriptBlock $ArgumentList
+            }
+            @(Remove-LabUser OpenDays) | Should -BeExactly @("PC01 | $Expected")
         }
 
         It 'handles disconnected sessions, spaced usernames and native logoff failures' {
