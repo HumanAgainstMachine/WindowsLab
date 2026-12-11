@@ -57,8 +57,8 @@ Test-LabPcPrompt
 | `Test-LabPcPrompt` | Checks whether each LabPC answers a WinRM identification request. |
 | `Get-LabMac` | Saves the MAC address when it finds one active Ethernet adapter. Keeps the previous address if discovery fails or is ambiguous. |
 | `Start-LabPc` | Sends a Wake-on-LAN packet for each PC with a saved MAC address. Enable wired Wake-on-LAN on the LabPCs and run `Get-LabMac` while they are online. |
-| `Stop-LabPc` | Requests an immediate forced shutdown on each LabPC. |
-| `Restart-LabPc` | Requests an immediate forced restart on each LabPC. |
+| `Stop-LabPc` | Forces an immediate shutdown on each LabPC (`Stop-Computer -Force`). |
+| `Restart-LabPc` | Forces an immediate restart on each LabPC and waits for them to come back online (`Restart-Computer -Force -Wait`). |
 | `Sync-LabPcDate` | Sets the AdminPC clock from NTP, then sends that time to the LabPCs. |
 | `Disconnect-User` | Logs off the user sessions found on each LabPC. |
 | `New-LabUser` | Creates a local standard account with a blank, non-expiring password. |
@@ -73,7 +73,7 @@ Set-LabUser -UserName Student -SetPassword -AccountType StandardUser -WhatIf
 
 ## Read the results
 
-In an interactive terminal that supports in-place updates, the AdminPC shows one yellow `=` per LabPC on the same line. `Sync-LabPcDate` and `Disconnect-User` add the marker when the first result for a PC arrives. `Test-LabPcPrompt` adds it when each WinRM check finishes, including a timeout. The line clears before the ordered summary appears.
+In an interactive terminal that supports in-place updates, the AdminPC shows one yellow `=` per LabPC on the same line. `Sync-LabPcDate`, `Disconnect-User`, `New-LabUser`, `Remove-LabUser` and `Set-LabUser` add the marker when the first result for a PC arrives. `Test-LabPcPrompt` and `Get-LabMac` add it as each LabPC check finishes, including timeouts and failures. The line clears before the ordered summary appears.
 
 The AdminPC groups replies in the order shown by `Show-LabPc`. Each line gives the computer name, status and detail. When a command has multiple steps, such as changing a password and a role, each step can have its own result.
 
@@ -83,9 +83,11 @@ PC02 Failed Access denied. (0x80070005)
 PC03 No response WinRM connection failed. (0x80338012)
 ```
 
-`No response` means the AdminPC received no result from that LabPC. When Windows supplies a cause, the summary includes it and, when available, the diagnostic code. `Shutdown requested.`, `Restart requested.` and `Wake-on-LAN packet sent.` describe the action that the command could confirm.
+`No response` means the AdminPC received no result from that LabPC. When Windows supplies a cause, the summary includes it and, when available, the diagnostic code. `Wake-on-LAN packet sent.` describes the action that `Start-LabPc` could confirm.
 
 `Remove-LabUser` reports one removal result per LabPC. If it logs off a session, the same line mentions the logoff before the account result.
+
+`Stop-LabPc` and `Restart-LabPc` run `Stop-Computer -Force` and `Restart-Computer -Force -Wait` directly, leaving PowerShell's native output and errors untouched instead of printing the summary table.
 
 ## Usage note
 

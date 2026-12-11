@@ -24,6 +24,8 @@ Describe 'WindowsLab' {
             Import-Module $manifest -Force
             Mock Write-Terminal -ModuleName WindowsLab {}
             Mock Invoke-Command -ModuleName WindowsLab { throw 'Unexpected remote command' }
+            Mock Stop-Computer -ModuleName WindowsLab { throw 'Unexpected shutdown' }
+            Mock Restart-Computer -ModuleName WindowsLab { throw 'Unexpected restart' }
             Mock Read-Host -ModuleName WindowsLab { throw 'Unexpected password prompt' }
             Mock Set-Date -ModuleName WindowsLab { throw 'Unexpected clock change' }
             Mock Get-NtpTime -ModuleName WindowsLab { throw 'Unexpected time query' }
@@ -53,6 +55,8 @@ Describe 'WindowsLab' {
             Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 2 -ParameterFilter { $Text[0] -eq 'Lab not found' }
             Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 2 -ParameterFilter { $Text[0] -eq 'Run New-Lab to create a lab' }
             Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Stop-Computer -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Restart-Computer -ModuleName WindowsLab -Exactly -Times 0
             Should -Invoke Read-Host -ModuleName WindowsLab -Exactly -Times 0
             Should -Invoke Get-NtpTime -ModuleName WindowsLab -Exactly -Times 0
             (Test-Path $configFile) | Should -BeFalse
@@ -72,6 +76,8 @@ Describe 'WindowsLab' {
             Write-TestLab @('PC01', 'PC02') @('02-00-00-00-00-01', '02-00-00-00-00-02')
             Import-Module $manifest -Force
             Mock Invoke-Command -ModuleName WindowsLab {}
+            Mock Stop-Computer -ModuleName WindowsLab {}
+            Mock Restart-Computer -ModuleName WindowsLab {}
             Mock New-Object -ModuleName WindowsLab -ParameterFilter { $TypeName -eq 'System.Net.Sockets.UdpClient' } {
                 throw 'Unexpected UDP client'
             }
@@ -88,6 +94,8 @@ Describe 'WindowsLab' {
         ) {
             & $Command @Options -WhatIf
             Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Stop-Computer -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Restart-Computer -ModuleName WindowsLab -Exactly -Times 0
             Should -Invoke New-Object -ModuleName WindowsLab -Exactly -Times 0 -ParameterFilter {
                 $TypeName -eq 'System.Net.Sockets.UdpClient'
             }
@@ -107,6 +115,32 @@ Describe 'WindowsLab' {
             Should -Invoke Read-Host -ModuleName WindowsLab -Exactly -Times 0
             Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 1
         }
+
+        It 'stops selected lab PCs directly with Stop-Computer -Force and preserves natural output' {
+            Mock Write-Terminal -ModuleName WindowsLab { throw 'Unexpected summary output' }
+            Mock Stop-Computer -ModuleName WindowsLab {
+                'Natural stop output'
+            }
+            $result = @(Stop-LabPc)
+            $result | Should -BeExactly @('Natural stop output')
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Stop-Computer -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                ($ComputerName -join ',') -eq 'PC01,PC02' -and $Force -and ($Confirm -eq $false)
+            }
+        }
+
+        It 'restarts selected lab PCs directly with Restart-Computer -Force -Wait and preserves natural output' {
+            Mock Write-Terminal -ModuleName WindowsLab { throw 'Unexpected summary output' }
+            Mock Restart-Computer -ModuleName WindowsLab {
+                'Natural restart output'
+            }
+            $result = @(Restart-LabPc)
+            $result | Should -BeExactly @('Natural restart output')
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+            Should -Invoke Restart-Computer -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                ($ComputerName -join ',') -eq 'PC01,PC02' -and $Force -and $Wait -and ($Confirm -eq $false)
+            }
+        }
     }
 
     Context 'AdminPC reporting' {
@@ -117,8 +151,6 @@ Describe 'WindowsLab' {
         }
 
         It '<Command> groups interleaved replies by configured name and includes silent PCs' -ForEach @(
-            @{ Command = 'Stop-LabPc';     Options = @{} }
-            @{ Command = 'Restart-LabPc';  Options = @{} }
             @{ Command = 'Disconnect-User'; Options = @{} }
             @{ Command = 'Sync-LabPcDate'; Options = @{} }
             @{ Command = 'New-LabUser';    Options = @{ UserName = 'Student' } }
@@ -155,7 +187,7 @@ Describe 'WindowsLab' {
                 Write-Error -Message 'Localized connection error' -ErrorId PSSessionStateBroken -TargetObject 'desk.lab.test' -ErrorAction Continue
                 Write-Error -Message 'Connection lost after reply' -ErrorId PSSessionStateBroken -TargetObject 'PC02' -ErrorAction Continue
             }
-            @(Restart-LabPc) | Should -BeExactly @(
+            @(Disconnect-User) | Should -BeExactly @(
                 'PC03 | Failed | Access denied. (AccessDenied)'
                 'desk.lab.test | No response | WinRM connection failed. (PSSessionStateBroken)'
                 'PC02 | OK | First task.'
@@ -168,7 +200,7 @@ Describe 'WindowsLab' {
                 [pscustomobject]@{ PSComputerName = 'desk.lab.test'; Status = 'OK'; Detail = 'Done.' }
                 throw 'Unattributed transport error'
             }
-            @(Stop-LabPc) | Should -BeExactly @(
+            @(Disconnect-User) | Should -BeExactly @(
                 'PC03 | No response'
                 'desk.lab.test | OK | Done.'
                 'PC02 | No response'
@@ -218,7 +250,7 @@ Describe 'WindowsLab' {
                 'PC02 | No response | WinRM request timed out. (0x80072EE2)'
             )
             @(Test-LabPcPrompt) | Should -BeExactly $expected
-            @(Stop-LabPc) | Should -BeExactly $expected
+            @(Disconnect-User) | Should -BeExactly $expected
         }
 
         It 'uses remoting identifiers, nested exceptions and unknown Windows fault codes' {
@@ -233,7 +265,7 @@ Describe 'WindowsLab' {
                 $unknown.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('<WSManFault Code="0x8033FFFF">Unknown localized detail</WSManFault>')
                 Write-Error -ErrorRecord $unknown -ErrorAction Continue
             }
-            @(Restart-LabPc) | Should -BeExactly @(
+            @(Disconnect-User) | Should -BeExactly @(
                 'PC03 | Failed | Remote command failed. (0x8033FFFF)'
                 'desk.lab.test | No response | Computer name could not be resolved. (WsManError)'
                 'PC02 | Failed | WinRM authentication failed. (LogonFailure)'
@@ -246,7 +278,7 @@ Describe 'WindowsLab' {
                     [TimeoutException]::new('Application did not finish'), 'ApplicationTimeout', 'OperationTimeout', 'PC03')
                 Write-Error -ErrorRecord $record -ErrorAction Continue
             }
-            @(Restart-LabPc) | Should -BeExactly @(
+            @(Disconnect-User) | Should -BeExactly @(
                 'PC03 | Failed | Remote command failed. (ApplicationTimeout)'
                 'desk.lab.test | No response'
                 'PC02 | No response'
@@ -283,8 +315,11 @@ Describe 'WindowsLab' {
         }
 
         It '<Command> adds one marker per responding PC and keeps every result in the summary' -ForEach @(
-            @{ Command = 'Sync-LabPcDate' }
-            @{ Command = 'Disconnect-User' }
+            @{ Command = 'Sync-LabPcDate';  Options = @{} }
+            @{ Command = 'Disconnect-User'; Options = @{} }
+            @{ Command = 'New-LabUser';     Options = @{ UserName = 'Student' } }
+            @{ Command = 'Remove-LabUser';  Options = @{ UserName = 'Student' } }
+            @{ Command = 'Set-LabUser';     Options = @{ UserName = 'Student'; AccountType = 'StandardUser' } }
         ) {
             Mock Get-NtpTime -ModuleName WindowsLab { [pscustomobject]@{ NtpTime = [datetime]'2025-01-01' } }
             Mock Set-Date -ModuleName WindowsLab {}
@@ -294,7 +329,7 @@ Describe 'WindowsLab' {
                 [pscustomobject]@{ PSComputerName = 'PC02'; Status = 'Warning'; Detail = 'Check session.' }
                 [pscustomobject]@{ PSComputerName = 'desk.lab.test'; Status = 'Failed'; Detail = 'Second task.' }
             }
-            & $Command
+            & $Command @Options
             if ($Command -eq 'Sync-LabPcDate') {
                 $events[0] | Should -BeLike 'Summary AdminPC | OK | *'
                 $events.RemoveAt(0)
@@ -334,6 +369,31 @@ Describe 'WindowsLab' {
                 'Summary PC03 | OK | WinRM responded.'
                 'Summary desk.lab.test | No response | WinRM request timed out. (WinRMOperationTimeout)'
                 'Summary PC02 | Failed | Access denied. (AccessDenied)'
+            )
+        }
+
+        It 'adds a marker after each MAC query before starting the next PC' {
+            InModuleScope WindowsLab {
+                function script:Get-NetAdapter { [CmdletBinding()] param([string]$CimSession, [switch]$Physical) }
+            }
+            Mock Get-NetAdapter -ModuleName WindowsLab {
+                $events.Add("Query $CimSession")
+                if ($CimSession -eq 'desk.lab.test') { throw 'PC unavailable' }
+                [pscustomobject]@{ Status = 'Up'; Name = 'Ethernet'; MacAddress = '02-00-00-00-00-01' }
+            }
+            Get-LabMac
+            $events.ToArray() | Should -BeExactly @(
+                'Query PC03'
+                'Marker = [Yellow]'
+                'Query desk.lab.test'
+                'Marker = [Yellow]'
+                'Query PC02'
+                'Marker = [Yellow]'
+                'Clear'
+                'Summary PC03 | OK | 02-00-00-00-00-01'
+                'Summary desk.lab.test | Warning | Ethernet query failed. Keeping any saved MAC.'
+                'Summary PC02 | OK | 02-00-00-00-00-01'
+                'Summary Run Get-LabMac again after resolving the missing addresses.'
             )
         }
 
@@ -553,24 +613,6 @@ Describe 'WindowsLab' {
                 Invoke-TestClient $ScriptBlock $ArgumentList
             }
             @(Disconnect-User) | Should -BeExactly 'PC01 | Unchanged | No matching user sessions.'
-        }
-
-        It '<Command> reports a rejected power request as a failure' -ForEach @(
-            @{ Command = 'Stop-LabPc' }
-            @{ Command = 'Restart-LabPc' }
-        ) {
-            Mock Invoke-Command -ModuleName WindowsLab {
-                function Stop-Computer {
-                    [CmdletBinding()] param($ComputerName, [switch]$Force)
-                    Write-Error -Message 'Power request rejected' -ErrorId PowerRequestFailed
-                }
-                function Restart-Computer {
-                    [CmdletBinding()] param($ComputerName, [switch]$Force)
-                    Write-Error -Message 'Power request rejected' -ErrorId PowerRequestFailed
-                }
-                Invoke-TestClient $ScriptBlock $ArgumentList
-            }
-            @(& $Command) | Should -BeExactly 'PC01 | Failed | Remote command failed. (PowerRequestFailed)'
         }
     }
 

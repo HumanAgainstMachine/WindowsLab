@@ -25,7 +25,7 @@ if (Test-Path -Path $configPath -PathType Leaf) {
 else {
     $config = @{
         SelectedLab = 0
-        Labs = @()
+        Labs        = @()
     }
     $selectedLab = $null
 }
@@ -43,14 +43,14 @@ function Write-Terminal {
     #>
     [CmdletBinding()]
     param (
-        [Parameter(Position=0, ValueFromPipeline=$true)]
+        [Parameter(Position = 0, ValueFromPipeline = $true)]
         [string[]]$Text,
 
-        [Parameter(Position=1)]
+        [Parameter(Position = 1)]
         [ValidateSet('Black', 'DarkBlue', 'DarkGreen', 'DarkCyan', 'DarkRed', 'DarkMagenta', 'DarkYellow', 'Gray', 'DarkGray', 'Blue', 'Green', 'Cyan', 'Red', 'Magenta', 'Yellow', 'White')]
         [string[]]$ForegroundColor,
 
-        [Parameter(Position=2)]
+        [Parameter(Position = 2)]
         [ValidateSet('Black', 'DarkBlue', 'DarkGreen', 'DarkCyan', 'DarkRed', 'DarkMagenta', 'DarkYellow', 'Gray', 'DarkGray', 'Blue', 'Green', 'Cyan', 'Red', 'Magenta', 'Yellow', 'White')]
         [string[]]$BackgroundColor,
 
@@ -64,16 +64,16 @@ function Write-Terminal {
     begin {
         $esc = [char]27
         $fgMap = @{
-            'Black'='30'; 'DarkRed'='31'; 'DarkGreen'='32'; 'DarkYellow'='33'
-            'DarkBlue'='34'; 'DarkMagenta'='35'; 'DarkCyan'='36'; 'Gray'='37'
-            'DarkGray'='90'; 'Red'='91'; 'Green'='92'; 'Yellow'='93'
-            'Blue'='94'; 'Magenta'='95'; 'Cyan'='96'; 'White'='97'
+            'Black' = '30'; 'DarkRed' = '31'; 'DarkGreen' = '32'; 'DarkYellow' = '33'
+            'DarkBlue' = '34'; 'DarkMagenta' = '35'; 'DarkCyan' = '36'; 'Gray' = '37'
+            'DarkGray' = '90'; 'Red' = '91'; 'Green' = '92'; 'Yellow' = '93'
+            'Blue' = '94'; 'Magenta' = '95'; 'Cyan' = '96'; 'White' = '97'
         }
         $bgMap = @{
-            'Black'='40'; 'DarkRed'='41'; 'DarkGreen'='42'; 'DarkYellow'='43'
-            'DarkBlue'='44'; 'DarkMagenta'='45'; 'DarkCyan'='46'; 'Gray'='47'
-            'DarkGray'='100'; 'Red'='101'; 'Green'='102'; 'Yellow'='103'
-            'Blue'='104'; 'Magenta'='105'; 'Cyan'='106'; 'White'='107'
+            'Black' = '40'; 'DarkRed' = '41'; 'DarkGreen' = '42'; 'DarkYellow' = '43'
+            'DarkBlue' = '44'; 'DarkMagenta' = '45'; 'DarkCyan' = '46'; 'Gray' = '47'
+            'DarkGray' = '100'; 'Red' = '101'; 'Green' = '102'; 'Yellow' = '103'
+            'Blue' = '104'; 'Magenta' = '105'; 'Cyan' = '106'; 'White' = '107'
         }
     }
 
@@ -89,7 +89,7 @@ function Write-Terminal {
 
         $outputString = ""
         $styleCodes = @()
-        if ($Italic)    { $styleCodes += '3' }
+        if ($Italic) { $styleCodes += '3' }
         if ($Underline) { $styleCodes += '4' }
 
         for ($i = 0; $i -lt $Text.Count; $i++) {
@@ -140,9 +140,9 @@ function Get-LabWinRMError {
     $errorId = ($ErrorRecord.FullyQualifiedErrorId -split ',', 2)[0]
     $row = [pscustomobject]@{
         ComputerName = $ComputerName
-        Status = 'Failed'
-        Detail = if ($Probe) { 'WinRM check failed.' } else { 'Remote command failed.' }
-        ErrorId = $ErrorRecord.FullyQualifiedErrorId
+        Status       = 'Failed'
+        Detail       = if ($Probe) { 'WinRM check failed.' } else { 'Remote command failed.' }
+        ErrorId      = $ErrorRecord.FullyQualifiedErrorId
     }
     $connectionStatus = if ($ComputerName) { 'No response' } else { 'Failed' }
     $isTransportError = $row.ErrorId -like '*PSSessionStateBroken*'
@@ -221,7 +221,8 @@ function Write-LabPcSummary {
     )
 
     $colors = @{ OK = 'DarkGreen'; Unchanged = 'Yellow'; Warning = 'Yellow'; Skipped = 'Yellow'
-                 Failed = 'DarkRed'; 'No response' = 'DarkRed' }
+        Failed = 'DarkRed'; 'No response' = 'DarkRed' 
+    }
     $byPC = [ordered]@{}
     $replied = @{}
     foreach ($pc in $ComputerName) {
@@ -235,8 +236,8 @@ function Write-LabPcSummary {
             if ($item -is [System.Management.Automation.ErrorRecord]) {
                 # Connection errors can occur before a client has returned any objects.
                 $pc = @($item.OriginInfo.PSComputerName, $item.PSComputerName, $item.TargetObject.ComputerName,
-                        $item.TargetObject, $item.CategoryInfo.TargetName) |
-                    Where-Object { $_ -is [string] -and $byPC.Contains($_) } | Select-Object -First 1
+                    $item.TargetObject, $item.CategoryInfo.TargetName) |
+                Where-Object { $_ -is [string] -and $byPC.Contains($_) } | Select-Object -First 1
                 if (-not $pc -and $ComputerName.Count -eq 1) { $pc = $ComputerName[0] }
                 $row = Get-LabWinRMError -ErrorRecord $item -ComputerName $pc
             }
@@ -394,7 +395,8 @@ function Show-Lab {
     foreach ($i in 0..($script:config.Labs.Count - 1)) {
         if ($i -eq $script:config.SelectedLab) {
             Write-Terminal -Text "$($script:config.Labs[$i].Name)", "(current lab)" -ForegroundColor DarkCyan, Yellow
-        } else {
+        }
+        else {
             Write-Terminal -Text "$($script:config.Labs[$i].Name)" -ForegroundColor DarkCyan
         }
     }
@@ -431,7 +433,7 @@ function Select-Lab {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory=$true, HelpMessage="Enter the lab index number")]
+        [Parameter(Mandatory = $true, HelpMessage = "Enter the lab index number")]
         [string]$LabName
     )
 
@@ -449,7 +451,8 @@ function Select-Lab {
     # Check lab exists
     if (-not [bool]($Script:config.Labs | Where-Object { $_.Name -eq $LabName })) {
         Write-Terminal "Lab does not exist" -ForegroundColor DarkRed
-    } else {
+    }
+    else {
         # Update module vars (non-persistent memory)
         $script:config.SelectedLab = $labIndex
         $script:selectedLab = $script:config.Labs[$labIndex]
@@ -468,9 +471,9 @@ function New-Lab {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory=$true, HelpMessage="Enter lab name")]
+        [Parameter(Mandatory = $true, HelpMessage = "Enter lab name")]
         [string]$LabName,
-        [Parameter(Mandatory=$true, HelpMessage="Enter comma separated LabPc Names")]
+        [Parameter(Mandatory = $true, HelpMessage = "Enter comma separated LabPc Names")]
         [string[]]$LabPcNames
     )
 
@@ -483,16 +486,16 @@ function New-Lab {
         $pcNames = $LabPcNames -split ",\s*"
 
         # Remove empty values
-        $pcNames = $pcNames | Where-Object {$_ -ne ""}
+        $pcNames = $pcNames | Where-Object { $_ -ne "" }
 
         # Force PS treating a single name as an array
         $pcNames = $pcNames -as [System.Array]    
         
         # Update module var (non-persistent memory)
         $script:config.Labs += @{
-            Name = $LabName
+            Name    = $LabName
             PcNames = $pcNames
-            PcMacs = @()
+            PcMacs  = @()
         }
 
         if ($null -eq $script:selectedLab) {
@@ -514,7 +517,7 @@ function Remove-Lab {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory=$true, HelpMessage="Enter lab name")]
+        [Parameter(Mandatory = $true, HelpMessage = "Enter lab name")]
         [string]$LabName
     )
 
@@ -531,7 +534,7 @@ function Remove-Lab {
 
     # Current lab check
     if ($script:config.Labs[$script:config.SelectedLab].Name -eq $LabName) {
-         Write-Terminal "Current lab cannot be removed" -ForegroundColor DarkRed
+        Write-Terminal "Current lab cannot be removed" -ForegroundColor DarkRed
     }
     # Lab existence check
     elseif (-not [bool]($Script:config.Labs | Where-Object { $_.Name -eq $LabName })) {
@@ -573,94 +576,95 @@ function Get-LabMac {
     if (-not (Test-Lab)) { return }
     $lab = $script:selectedLab
     $discovered = @{}
-    $rows = foreach ($pcName in $lab.PcNames) {
-        $errorId = $null
-        try {
-            $adapters = @(Get-NetAdapter -Physical -CimSession $pcName -ErrorAction Stop |
-                Where-Object {
-                    $_.Status -eq 'Up' -and ($_.PhysicalMediaType -like '*802.3*' -or $_.Name -like '*Ethernet*')
-                })
+            Write-LabPcSummary -ComputerName $lab.PcNames -ShowProgress -ReceiveResult {
+                foreach ($pcName in $lab.PcNames) {
+                    $errorId = $null
+                    try {
+                        $adapters = @(Get-NetAdapter -Physical -CimSession $pcName -ErrorAction Stop |
+                            Where-Object {
+                                $_.Status -eq 'Up' -and ($_.PhysicalMediaType -like '*802.3*' -or $_.Name -like '*Ethernet*')
+                            })
 
-            if ($adapters.Count -eq 0) {
-                $reason = 'No active Ethernet adapter.'
-            }
-            elseif ($adapters.Count -gt 1) {
-                $reason = 'Multiple active Ethernet adapters.'
-            }
-            elseif ($adapters[0].MacAddress -notmatch '^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$') {
-                $reason = 'The Ethernet adapter returned no usable MAC address.'
-            }
-            else {
-                $mac = $adapters[0].MacAddress
-                $discovered[$pcName] = $mac
-                [pscustomobject]@{ ComputerName = $pcName; Status = 'OK'; Detail = $mac }
-                continue
-            }
-        }
-        catch {
-            $reason = 'Ethernet query failed.'
-            $errorId = $_.FullyQualifiedErrorId
-        }
-        [pscustomobject]@{ ComputerName = $pcName; Status = 'Warning'; Detail = "$reason Keeping any saved MAC."; ErrorId = $errorId }
-    }
-    Write-LabPcSummary -ComputerName $lab.PcNames -Result $rows
+                            if ($adapters.Count -eq 0) {
+                                $reason = 'No active Ethernet adapter.'
+                            }
+                            elseif ($adapters.Count -gt 1) {
+                                $reason = 'Multiple active Ethernet adapters.'
+                            }
+                            elseif ($adapters[0].MacAddress -notmatch '^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$') {
+                                $reason = 'The Ethernet adapter returned no usable MAC address.'
+                            }
+                            else {
+                                $mac = $adapters[0].MacAddress
+                                $discovered[$pcName] = $mac
+                                [pscustomobject]@{ ComputerName = $pcName; Status = 'OK'; Detail = $mac }
+                                continue
+                            }
+                        }
+                            catch {
+                                $reason = 'Ethernet query failed.'
+                                $errorId = $_.FullyQualifiedErrorId
+                            }
+                            [pscustomobject]@{ ComputerName = $pcName; Status = 'Warning'; Detail = "$reason Keeping any saved MAC."; ErrorId = $errorId }
+                        }
+                    }
 
-    # Serialize only the merge and write. Another session may have discovered other PCs.
-    $pathBytes = [Text.Encoding]::UTF8.GetBytes($configPath.ToUpperInvariant())
-    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pathBytes))
-    $mutex = [Threading.Mutex]::new($false, "Global\WindowsLab.GetLabMac.$key")
-    $ownsMutex = $false
-    try {
-        try {
-            [void]$mutex.WaitOne()
-        }
-        catch [Threading.AbandonedMutexException] {
-            # WaitOne acquired the mutex after its previous owner exited.
-        }
-        $ownsMutex = $true
-        $latest = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        $storedLab = $latest.Labs | Where-Object { $_.Name -eq $lab.Name } | Select-Object -First 1
-        if ($null -eq $storedLab) { throw "Lab '$($lab.Name)' is no longer in the configuration." }
+                    # Serialize only the merge and write. Another session may have discovered other PCs.
+                    $pathBytes = [Text.Encoding]::UTF8.GetBytes($configPath.ToUpperInvariant())
+                    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pathBytes))
+                    $mutex = [Threading.Mutex]::new($false, "Global\WindowsLab.GetLabMac.$key")
+                    $ownsMutex = $false
+                    try {
+                        try {
+                            [void]$mutex.WaitOne()
+                        }
+                        catch [Threading.AbandonedMutexException] {
+                            # WaitOne acquired the mutex after its previous owner exited.
+                        }
+                        $ownsMutex = $true
+                        $latest = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                        $storedLab = $latest.Labs | Where-Object { $_.Name -eq $lab.Name } | Select-Object -First 1
+                        if ($null -eq $storedLab) { throw "Lab '$($lab.Name)' is no longer in the configuration." }
 
-        $names = [string[]]$storedLab.PcNames
-        $previous = @($storedLab.PcMacs)
-        $macs = [object[]]::new($names.Count)
-        $changed = $storedLab.PcMacs -isnot [array] -or $previous.Count -ne $names.Count
-        for ($i = 0; $i -lt $names.Count; $i++) {
-            if ($i -lt $previous.Count) { $macs[$i] = $previous[$i] }
-            $mac = $discovered[$names[$i]]
-            if ($mac -and $mac -ne $macs[$i]) {
-                $macs[$i] = $mac
-                $changed = $true
-            }
-        }
-        if ($changed) {
-            $storedLab.PcMacs = $macs
-            $tempPath = Join-Path (Split-Path -Parent $configPath) ([IO.Path]::GetRandomFileName())
-            try {
-                $latest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $tempPath -Encoding UTF8 -ErrorAction Stop
-                [IO.File]::Move($tempPath, $configPath, $true)
-            }
-            finally {
-                [IO.File]::Delete($tempPath)
-            }
-        }
-        # Keep this session on the lab it scanned, even if another session selected a different lab.
-        $script:config = $latest
-        $script:config.SelectedLab = [array]::IndexOf([array]$latest.Labs, $storedLab)
-        $script:selectedLab = $storedLab
-    }
-    finally {
-        if ($ownsMutex) { $mutex.ReleaseMutex() }
-        $mutex.Dispose()
-    }
-    if ($macs -contains $null) {
-        Write-Terminal 'Run Get-LabMac again after resolving the missing addresses.' -ForegroundColor DarkYellow
-    }
-}
+                        $names = [string[]]$storedLab.PcNames
+                        $previous = @($storedLab.PcMacs)
+                        $macs = [object[]]::new($names.Count)
+                        $changed = $storedLab.PcMacs -isnot [array] -or $previous.Count -ne $names.Count
+                        for ($i = 0; $i -lt $names.Count; $i++) {
+                            if ($i -lt $previous.Count) { $macs[$i] = $previous[$i] }
+                            $mac = $discovered[$names[$i]]
+                            if ($mac -and $mac -ne $macs[$i]) {
+                                $macs[$i] = $mac
+                                $changed = $true
+                            }
+                        }
+                        if ($changed) {
+                            $storedLab.PcMacs = $macs
+                            $tempPath = Join-Path (Split-Path -Parent $configPath) ([IO.Path]::GetRandomFileName())
+                            try {
+                                $latest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $tempPath -Encoding UTF8 -ErrorAction Stop
+                                [IO.File]::Move($tempPath, $configPath, $true)
+                            }
+                            finally {
+                                [IO.File]::Delete($tempPath)
+                            }
+                        }
+                        # Keep this session on the lab it scanned, even if another session selected a different lab.
+                        $script:config = $latest
+                        $script:config.SelectedLab = [array]::IndexOf([array]$latest.Labs, $storedLab)
+                        $script:selectedLab = $storedLab
+                    }
+                    finally {
+                        if ($ownsMutex) { $mutex.ReleaseMutex() }
+                        $mutex.Dispose()
+                    }
+                    if ($macs -contains $null) {
+                        Write-Terminal 'Run Get-LabMac again after resolving the missing addresses.' -ForegroundColor DarkYellow
+                    }
+                }
 
-function Test-LabPcPrompt {
-    <#
+                function Test-LabPcPrompt {
+                    <#
     .SYNOPSIS
         Tests for each LabPC if the WinRM service is running.
 
@@ -670,25 +674,25 @@ function Test-LabPcPrompt {
     .EXAMPLE
         Test-LabPcPrompt
     #>
-    [CmdletBinding()]
-    param ()
+                    [CmdletBinding()]
+                    param ()
 
-    if (-not (Test-Lab)) { return }
-    Write-LabPcSummary -ComputerName $selectedLab.PcNames -ShowProgress -ReceiveResult {
-        foreach ($pc in $selectedLab.PcNames) {
-            try {
-                Test-WSMan -ComputerName $pc -ErrorAction Stop | Out-Null
-                [pscustomobject]@{ ComputerName = $pc; Status = 'OK'; Detail = 'WinRM responded.' }
-            }
-            catch {
-                Get-LabWinRMError -ErrorRecord $_ -ComputerName $pc -Probe
-            }
-        }
-    }
-}
+                    if (-not (Test-Lab)) { return }
+                    Write-LabPcSummary -ComputerName $selectedLab.PcNames -ShowProgress -ReceiveResult {
+                        foreach ($pc in $selectedLab.PcNames) {
+                            try {
+                                Test-WSMan -ComputerName $pc -ErrorAction Stop | Out-Null
+                                [pscustomobject]@{ ComputerName = $pc; Status = 'OK'; Detail = 'WinRM responded.' }
+                            }
+                            catch {
+                                Get-LabWinRMError -ErrorRecord $_ -ComputerName $pc -Probe
+                            }
+                        }
+                    }
+                }
 
-function Sync-LabPcDate {
-    <#
+                function Sync-LabPcDate {
+                    <#
     .SYNOPSIS
         Sync Main Computer date with NTP time and then sync each LabPC date
 
@@ -699,39 +703,39 @@ function Sync-LabPcDate {
         The NtpTime module is required on Main Computer (https://www.powershellgallery.com/packages/NtpTime/1.1);
         Set-Date requires admin privilege to run;
     #>
-    [CmdletBinding()]
-    param ()
+                    [CmdletBinding()]
+                    param ()
 
-    if (-not (Test-Lab)) { return }
+                    if (-not (Test-Lab)) { return }
 
-    # check if NtpTime module is installed
-    if ($null -eq (Get-Module -ListAvailable -Name NtpTime)) {
-        Write-Terminal -Text "`nNtpTime Module missing. Install the module with:" -ForegroundColor Yellow
-        Write-Terminal -Text "    Install-Module -Name NtpTime`n"
-        return
-    }
+                    # check if NtpTime module is installed
+                    if ($null -eq (Get-Module -ListAvailable -Name NtpTime)) {
+                        Write-Terminal -Text "`nNtpTime Module missing. Install the module with:" -ForegroundColor Yellow
+                        Write-Terminal -Text "    Install-Module -Name NtpTime`n"
+                        return
+                    }
 
-    try {
-        # get datetime from default NTP server
-        $currentDate = (Get-NtpTime -MaxOffset 60000 -ErrorAction Stop).NtpTime
+                    try {
+                        # get datetime from default NTP server
+                        $currentDate = (Get-NtpTime -MaxOffset 60000 -ErrorAction Stop).NtpTime
         
-        Set-Date -Date $currentDate -ErrorAction Stop | Out-Null
-        Write-Terminal -Text 'AdminPC', 'OK', "Clock synchronized with NTP ($currentDate)." -ForegroundColor DarkYellow, DarkGreen, Gray
-    }
-    catch {
-        $row = [pscustomobject]@{ ComputerName = 'AdminPC'; Status = 'Failed'; Detail = 'Clock synchronization failed.'; ErrorId = $_.FullyQualifiedErrorId }
-        Write-LabPcSummary -ComputerName 'AdminPC' -Result $row
-        return
-    }
-    Invoke-LabPcCommand -ComputerName $selectedLab.PcNames -ArgumentList $currentDate -ShowProgress -ScriptBlock {
-        param($Date)
-        Set-Date -Date $Date -ErrorAction Stop | Out-Null
-        [pscustomobject]@{ Status = 'OK'; Detail = 'Clock synchronized.' }
-    }
-}
+                        Set-Date -Date $currentDate -ErrorAction Stop | Out-Null
+                        Write-Terminal -Text 'AdminPC', 'OK', "Clock synchronized with NTP ($currentDate)." -ForegroundColor DarkYellow, DarkGreen, Gray
+                    }
+                    catch {
+                        $row = [pscustomobject]@{ ComputerName = 'AdminPC'; Status = 'Failed'; Detail = 'Clock synchronization failed.'; ErrorId = $_.FullyQualifiedErrorId }
+                        Write-LabPcSummary -ComputerName 'AdminPC' -Result $row
+                        return
+                    }
+                    Invoke-LabPcCommand -ComputerName $selectedLab.PcNames -ArgumentList $currentDate -ShowProgress -ScriptBlock {
+                        param($Date)
+                        Set-Date -Date $Date -ErrorAction Stop | Out-Null
+                        [pscustomobject]@{ Status = 'OK'; Detail = 'Clock synchronized.' }
+                    }
+                }
 
-function Start-LabPc {
-    <#
+                function Start-LabPc {
+                    <#
     .SYNOPSIS
         Turn on each computers if WoL setting is present and enabled in BIOS/UEFI
 
@@ -741,83 +745,77 @@ function Start-LabPc {
     .NOTES
         https://www.pdq.com/blog/wake-on-lan-wol-magic-packet-powershell/
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param ()
+                    [CmdletBinding(SupportsShouldProcess)]
+                    param ()
 
-    if (-not (Test-Lab)) { return }
-    Write-Terminal -Text "Remember, Start-LabPc works only if the LabPCs support WoL (Wake-on-LAN)." -ForegroundColor DarkYellow
+                    if (-not (Test-Lab)) { return }
+                    Write-Terminal -Text "Remember, Start-LabPc works only if the LabPCs support WoL (Wake-on-LAN)." -ForegroundColor DarkYellow
 
-    # Send Magic Packet over LAN
-    $pcNames = [string[]]$selectedLab.PcNames
-    $macs = @($selectedLab.PcMacs)
-    $rows = @(for ($i = 0; $i -lt $pcNames.Count; $i++) {
-        $PcName = $pcNames[$i]
-        $Mac = $macs[$i]
-        if (-not $Mac) {
-            [pscustomobject]@{ ComputerName = $PcName; Status = 'Warning'; Detail = 'MAC address missing. Run Get-LabMac.' }
-            continue
-        }
-        if (-not $PSCmdlet.ShouldProcess($PcName, "Send Wake-on-LAN packet to $Mac")) { continue }
-        try {
-            $MacByteArray = $Mac -split "[:-]" | ForEach-Object { [Byte] "0x$_"}
-            [Byte[]] $MagicPacket = (,0xFF * 6) + ($MacByteArray * 16)
-            $UdpClient = New-Object System.Net.Sockets.UdpClient
-            try {
-                $UdpClient.Connect(([System.Net.IPAddress]::Broadcast),7)
-                $UdpClient.Send($MagicPacket,$MagicPacket.Length) | Out-Null
-            }
-            finally { $UdpClient.Close() }
-            [pscustomobject]@{ ComputerName = $PcName; Status = 'OK'; Detail = 'Wake-on-LAN packet sent.' }
-        }
-        catch {
-            [pscustomobject]@{ ComputerName = $PcName; Status = 'Failed'; Detail = 'Wake-on-LAN send failed.'; ErrorId = $_.FullyQualifiedErrorId }
-        }
-    })
-    Write-LabPcSummary -ComputerName $rows.ComputerName -Result $rows
-}
+                    # Send Magic Packet over LAN
+                    $pcNames = [string[]]$selectedLab.PcNames
+                    $macs = @($selectedLab.PcMacs)
+                    $rows = @(for ($i = 0; $i -lt $pcNames.Count; $i++) {
+                            $PcName = $pcNames[$i]
+                            $Mac = $macs[$i]
+                            if (-not $Mac) {
+                                [pscustomobject]@{ ComputerName = $PcName; Status = 'Warning'; Detail = 'MAC address missing. Run Get-LabMac.' }
+                                continue
+                            }
+                            if (-not $PSCmdlet.ShouldProcess($PcName, "Send Wake-on-LAN packet to $Mac")) { continue }
+                            try {
+                                $MacByteArray = $Mac -split "[:-]" | ForEach-Object { [Byte] "0x$_" }
+                                [Byte[]] $MagicPacket = (, 0xFF * 6) + ($MacByteArray * 16)
+                                $UdpClient = New-Object System.Net.Sockets.UdpClient
+                                try {
+                                    $UdpClient.Connect(([System.Net.IPAddress]::Broadcast), 7)
+                                    $UdpClient.Send($MagicPacket, $MagicPacket.Length) | Out-Null
+                                }
+                                finally { $UdpClient.Close() }
+                                [pscustomobject]@{ ComputerName = $PcName; Status = 'OK'; Detail = 'Wake-on-LAN packet sent.' }
+                            }
+                            catch {
+                                [pscustomobject]@{ ComputerName = $PcName; Status = 'Failed'; Detail = 'Wake-on-LAN send failed.'; ErrorId = $_.FullyQualifiedErrorId }
+                            }
+                        })
+                    Write-LabPcSummary -ComputerName $rows.ComputerName -Result $rows
+                }
 
-function Stop-LabPc {
-    <#
+                function Stop-LabPc {
+                    <#
     .SYNOPSIS
         Force an immediate shut down of each computer
 
         Stop-LabPc
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param()
+                    [CmdletBinding(SupportsShouldProcess)]
+                    param()
 
-    if (-not (Test-Lab)) { return }
-    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Shut down computer') })
-    if ($targetPCs.Count -eq 0) { return }
+                    if (-not (Test-Lab)) { return }
+                    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Shut down computer') })
+                    if ($targetPCs.Count -eq 0) { return }
 
-    Invoke-LabPcCommand -ComputerName $targetPCs -ScriptBlock {
-        Stop-Computer -ComputerName $env:COMPUTERNAME -Force -ErrorAction Stop | Out-Null
-        [pscustomobject]@{ Status = 'OK'; Detail = 'Shutdown requested.' }
-    }
-}
+                    Stop-Computer -ComputerName $targetPCs -Force -Confirm:$false
+                }
 
-function Restart-LabPc {
-    <#
+                function Restart-LabPc {
+                    <#
     .SYNOPSIS
-        Force an immediate restart of each computer
+        Force an immediate restart of each computer and wait for them to come back online
 
         Restart-LabPc
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param()
+                    [CmdletBinding(SupportsShouldProcess)]
+                    param()
 
-    if (-not (Test-Lab)) { return }
-    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Restart computer') })
-    if ($targetPCs.Count -eq 0) { return }
+                    if (-not (Test-Lab)) { return }
+                    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, 'Restart computer') })
+                    if ($targetPCs.Count -eq 0) { return }
 
-    Invoke-LabPcCommand -ComputerName $targetPCs -ScriptBlock {
-        Restart-Computer -ComputerName $env:COMPUTERNAME -Force -ErrorAction Stop | Out-Null
-        [pscustomobject]@{ Status = 'OK'; Detail = 'Restart requested.' }
-    }
-}
+                    Restart-Computer -ComputerName $targetPCs -Force -Wait -Confirm:$false
+                }
 
-function Disconnect-User {
-    <#
+                function Disconnect-User {
+                    <#
     .SYNOPSIS
         Disconnect any connected user from each LabPC
 
@@ -827,15 +825,15 @@ function Disconnect-User {
     .NOTES
         Requires quser.exe and logoff.exe on the LabPC.
     #>
-    [CmdletBinding()]
-    param()
+                    [CmdletBinding()]
+                    param()
 
-    if (-not (Test-Lab)) { return }
-    Invoke-LabPcCommand -ComputerName $selectedLab.PcNames -ScriptBlock ${function:Invoke-LabSessionLogoff} -ShowProgress
-}
+                    if (-not (Test-Lab)) { return }
+                    Invoke-LabPcCommand -ComputerName $selectedLab.PcNames -ScriptBlock ${function:Invoke-LabSessionLogoff} -ShowProgress
+                }
 
-function New-LabUser {
-    <#
+                function New-LabUser {
+                    <#
     .SYNOPSIS
         Create a Standard Lab user with a blank never-expiring password
 
@@ -852,53 +850,53 @@ function New-LabUser {
 
         Windows Groups' description: https://ss64.com/nt/syntax-security_groups.html
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param (
-      [Parameter(Mandatory=$True, HelpMessage="Enter username for Lab User")]
-      [string]$UserName
-    )
+                    [CmdletBinding(SupportsShouldProcess)]
+                    param (
+                        [Parameter(Mandatory = $True, HelpMessage = "Enter username for Lab User")]
+                        [string]$UserName
+                    )
 
-    if (-not (Test-Lab)) { return }
-    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Create local user '$UserName'") })
-    if ($targetPCs.Count -eq 0) { return }
+                    if (-not (Test-Lab)) { return }
+                    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Create local user '$UserName'") })
+                    if ($targetPCs.Count -eq 0) { return }
 
-    Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName -ScriptBlock {
-        param($UserName)
-        try {
-            $options = @{
-                Name = $UserName
-                Password = [securestring]::new()
-                PasswordNeverExpires = $true
-                UserMayNotChangePassword = $true
-                AccountNeverExpires = $true
-            }
-            New-LocalUser @options -ErrorAction Stop | Out-Null
-        }
-        catch {
-            if (($_.FullyQualifiedErrorId -split ',', 2)[0] -eq 'UserExists') {
-                [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' already exists." }
-            }
-            else {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "Could not create user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
-            }
-            return
-        }
+                        Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName -ShowProgress -ScriptBlock {
+                            param($UserName)
+                            try {
+                                $options = @{
+                                    Name                     = $UserName
+                                    Password                 = [securestring]::new()
+                                    PasswordNeverExpires     = $true
+                                    UserMayNotChangePassword = $true
+                                    AccountNeverExpires      = $true
+                                }
+                                New-LocalUser @options -ErrorAction Stop | Out-Null
+                            }
+                            catch {
+                                if (($_.FullyQualifiedErrorId -split ',', 2)[0] -eq 'UserExists') {
+                                    [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' already exists." }
+                                }
+                                else {
+                                    [pscustomobject]@{ Status = 'Failed'; Detail = "Could not create user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
+                                }
+                                return
+                            }
 
-        try {
-            Add-LocalGroupMember -Group 'Users' -Member $UserName -ErrorAction Stop | Out-Null
-        }
-        catch {
-            if (($_.FullyQualifiedErrorId -split ',', 2)[0] -ne 'MemberExists') {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "User '$UserName' was created, but adding it to Users failed."; ErrorId = $_.FullyQualifiedErrorId }
-                return
-            }
-        }
-        [pscustomobject]@{ Status = 'OK'; Detail = "User '$UserName' created." }
-    }
-}
+                            try {
+                                Add-LocalGroupMember -Group 'Users' -Member $UserName -ErrorAction Stop | Out-Null
+                            }
+                            catch {
+                                if (($_.FullyQualifiedErrorId -split ',', 2)[0] -ne 'MemberExists') {
+                                    [pscustomobject]@{ Status = 'Failed'; Detail = "User '$UserName' was created, but adding it to Users failed."; ErrorId = $_.FullyQualifiedErrorId }
+                                    return
+                                }
+                            }
+                            [pscustomobject]@{ Status = 'OK'; Detail = "User '$UserName' created." }
+                        }
+                    }
 
-function Remove-LabUser {
-    <#
+                    function Remove-LabUser {
+                        <#
     .SYNOPSIS
         Remove specified Lab User, also remove registry entry and user profile folder if they exist
 
@@ -911,50 +909,50 @@ function Remove-LabUser {
     .NOTES
         Inspiration: https://adamtheautomator.com/powershell-delete-user-profile/
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param (
-      [Parameter(Mandatory=$True, HelpMessage="Enter username for Lab User")]
-      [string]$UserName
-    )
+                        [CmdletBinding(SupportsShouldProcess)]
+                        param (
+                            [Parameter(Mandatory = $True, HelpMessage = "Enter username for Lab User")]
+                            [string]$UserName
+                        )
 
-    if (-not (Test-Lab)) { return }
-    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Remove local user '$UserName' and its profile") })
-    if ($targetPCs.Count -eq 0) { return }
+                        if (-not (Test-Lab)) { return }
+                        $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, "Remove local user '$UserName' and its profile") })
+                        if ($targetPCs.Count -eq 0) { return }
 
-    $logoffDefinition = (${function:Invoke-LabSessionLogoff}).ToString()
-    Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName, $logoffDefinition -ScriptBlock {
-        param($UserName, $LogoffDefinition)
-        ${function:Invoke-LabSessionLogoff} = $LogoffDefinition
-        $sessionResults = @(Invoke-LabSessionLogoff -UserName $UserName)
-        $logoffPrefix = if ($sessionResults.Status -contains 'OK') { 'Session logged off. ' } else { '' }
+                        $logoffDefinition = (${function:Invoke-LabSessionLogoff}).ToString()
+                            Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName, $logoffDefinition -ShowProgress -ScriptBlock {
+                                param($UserName, $LogoffDefinition)
+                                ${function:Invoke-LabSessionLogoff} = $LogoffDefinition
+                                $sessionResults = @(Invoke-LabSessionLogoff -UserName $UserName)
+                                $logoffPrefix = if ($sessionResults.Status -contains 'OK') { 'Session logged off. ' } else { '' }
 
-        try {
-            $localUser = Get-LocalUser -Name $UserName -ErrorAction Stop
-            Remove-LocalUser -SID $localUser.SID.Value -ErrorAction Stop | Out-Null
-        }
-        catch {
-            if (($_.FullyQualifiedErrorId -split ',', 2)[0] -eq 'UserNotFound') {
-                [pscustomobject]@{ Status = 'Unchanged'; Detail = "${logoffPrefix}User '$UserName' does not exist." }
-            }
-            else {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}Could not remove user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
-            }
-            return
-        }
+                                try {
+                                    $localUser = Get-LocalUser -Name $UserName -ErrorAction Stop
+                                    Remove-LocalUser -SID $localUser.SID.Value -ErrorAction Stop | Out-Null
+                                }
+                                catch {
+                                    if (($_.FullyQualifiedErrorId -split ',', 2)[0] -eq 'UserNotFound') {
+                                        [pscustomobject]@{ Status = 'Unchanged'; Detail = "${logoffPrefix}User '$UserName' does not exist." }
+                                    }
+                                    else {
+                                        [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}Could not remove user '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
+                                    }
+                                    return
+                                }
 
-        try {
-            Get-CimInstance -Class Win32_UserProfile -ErrorAction Stop |
-                Where-Object { $_.SID -eq $localUser.SID.Value } | Remove-CimInstance -ErrorAction Stop
-            [pscustomobject]@{ Status = 'OK'; Detail = "${logoffPrefix}User '$UserName' removed." }
-        }
-        catch {
-            [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}User '$UserName' was removed, but profile cleanup failed."; ErrorId = $_.FullyQualifiedErrorId }
-        }
-    }
-}
+                                try {
+                                    Get-CimInstance -Class Win32_UserProfile -ErrorAction Stop |
+                                    Where-Object { $_.SID -eq $localUser.SID.Value } | Remove-CimInstance -ErrorAction Stop
+                                    [pscustomobject]@{ Status = 'OK'; Detail = "${logoffPrefix}User '$UserName' removed." }
+                                }
+                                catch {
+                                    [pscustomobject]@{ Status = 'Failed'; Detail = "${logoffPrefix}User '$UserName' was removed, but profile cleanup failed."; ErrorId = $_.FullyQualifiedErrorId }
+                                }
+                            }
+                        }
 
-function Set-LabUser {
-    <#
+                        function Set-LabUser {
+                            <#
     .SYNOPSIS
         Set password and account type for the LabUser specified
 
@@ -968,67 +966,67 @@ function Set-LabUser {
 
         Windows Groups description: https://ss64.com/nt/syntax-security_groups.html
     #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param (
-        [Parameter(Mandatory=$True, HelpMessage="Enter the username for Lab User")]
-        [string]$UserName,
-        [switch]$SetPassword,
-        [validateSet('StandardUser', 'Administrator')]
-        [string]$AccountType
-    )
+                            [CmdletBinding(SupportsShouldProcess)]
+                            param (
+                                [Parameter(Mandatory = $True, HelpMessage = "Enter the username for Lab User")]
+                                [string]$UserName,
+                                [switch]$SetPassword,
+                                [validateSet('StandardUser', 'Administrator')]
+                                [string]$AccountType
+                            )
 
-    if (-not (Test-Lab)) { return }
-    $changes = @(
-        if ($SetPassword) { 'change password' }
-        if ($AccountType) { "set account type to $AccountType" }
-    )
-    if ($changes.Count -eq 0) { return }
+                            if (-not (Test-Lab)) { return }
+                            $changes = @(
+                                if ($SetPassword) { 'change password' }
+                                if ($AccountType) { "set account type to $AccountType" }
+                            )
+                            if ($changes.Count -eq 0) { return }
 
-    $action = "Update local user '$UserName' ($($changes -join ', '))"
-    $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, $action) })
-    if ($targetPCs.Count -eq 0) { return }
+                            $action = "Update local user '$UserName' ($($changes -join ', '))"
+                            $targetPCs = @($selectedLab.PcNames | Where-Object { $PSCmdlet.ShouldProcess($_, $action) })
+                            if ($targetPCs.Count -eq 0) { return }
 
-    $password = $null
-    if ($SetPassword) {
-        $password = Read-Host -Prompt 'Enter the new password' -AsSecureString
-    }
-    Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName, $password, $AccountType -ScriptBlock {
-        param($UserName, [securestring]$Password, $AccountType)
-        if ($null -ne $Password) {
-            try {
-                Set-LocalUser -Name $UserName -Password $Password -PasswordNeverExpires $true -UserMayChangePassword $false -ErrorAction Stop | Out-Null
-                [pscustomobject]@{ Status = 'OK'; Detail = "Password changed for '$UserName'." }
-            }
-            catch {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "Password change failed for '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
-                if ($AccountType) {
-                    [pscustomobject]@{ Status = 'Skipped'; Detail = "Role change to $AccountType for '$UserName' skipped after password failure." }
-                }
-                return
-            }
-        }
-        if (-not $AccountType) { return }
+                            $password = $null
+                            if ($SetPassword) {
+                                $password = Read-Host -Prompt 'Enter the new password' -AsSecureString
+                            }
+                                Invoke-LabPcCommand -ComputerName $targetPCs -ArgumentList $UserName, $password, $AccountType -ShowProgress -ScriptBlock {
+                                    param($UserName, [securestring]$Password, $AccountType)
+                                    if ($null -ne $Password) {
+                                        try {
+                                            Set-LocalUser -Name $UserName -Password $Password -PasswordNeverExpires $true -UserMayChangePassword $false -ErrorAction Stop | Out-Null
+                                            [pscustomobject]@{ Status = 'OK'; Detail = "Password changed for '$UserName'." }
+                                        }
+                                        catch {
+                                            [pscustomobject]@{ Status = 'Failed'; Detail = "Password change failed for '$UserName'."; ErrorId = $_.FullyQualifiedErrorId }
+                                            if ($AccountType) {
+                                                [pscustomobject]@{ Status = 'Skipped'; Detail = "Role change to $AccountType for '$UserName' skipped after password failure." }
+                                            }
+                                            return
+                                        }
+                                    }
+                                    if (-not $AccountType) { return }
 
-        try {
-            if ($AccountType -eq 'Administrator') {
-                Add-LocalGroupMember -Group 'Administrators' -Member $UserName -ErrorAction Stop | Out-Null
-            }
-            else {
-                Remove-LocalGroupMember -Group 'Administrators' -Member $UserName -ErrorAction Stop | Out-Null
-            }
-            [pscustomobject]@{ Status = 'OK'; Detail = "Account type set to $AccountType for '$UserName'." }
-        }
-        catch {
-            $id = ($_.FullyQualifiedErrorId -split ',', 2)[0]
-            if ($AccountType -eq 'Administrator' -and $id -eq 'MemberExists') {
-                [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' is already an administrator." }
-            }
-            elseif ($AccountType -eq 'StandardUser' -and $id -eq 'MemberNotFound') {
-                [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' is not a member of Administrators." }
-            }
-            else {
-                [pscustomobject]@{ Status = 'Failed'; Detail = "Account type change to $AccountType failed for '$UserName'."; ErrorId = $id }
-            }
-        }
-    }
-}
+                                    try {
+                                        if ($AccountType -eq 'Administrator') {
+                                            Add-LocalGroupMember -Group 'Administrators' -Member $UserName -ErrorAction Stop | Out-Null
+                                        }
+                                        else {
+                                            Remove-LocalGroupMember -Group 'Administrators' -Member $UserName -ErrorAction Stop | Out-Null
+                                        }
+                                        [pscustomobject]@{ Status = 'OK'; Detail = "Account type set to $AccountType for '$UserName'." }
+                                    }
+                                    catch {
+                                        $id = ($_.FullyQualifiedErrorId -split ',', 2)[0]
+                                        if ($AccountType -eq 'Administrator' -and $id -eq 'MemberExists') {
+                                            [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' is already an administrator." }
+                                        }
+                                        elseif ($AccountType -eq 'StandardUser' -and $id -eq 'MemberNotFound') {
+                                            [pscustomobject]@{ Status = 'Unchanged'; Detail = "User '$UserName' is not a member of Administrators." }
+                                        }
+                                        else {
+                                            [pscustomobject]@{ Status = 'Failed'; Detail = "Account type change to $AccountType failed for '$UserName'."; ErrorId = $id }
+                                        }
+                                    }
+                                }
+                            }
