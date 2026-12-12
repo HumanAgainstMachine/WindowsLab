@@ -32,6 +32,10 @@ $ProgressPreference = 'SilentlyContinue'
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    Import-Module -Name 'Appx' -UseWindowsPowerShell -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
+}
+
 function Resolve-WingetPath {
     $cmd = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd -and $cmd.Source) {
@@ -88,38 +92,76 @@ function Invoke-Winget {
     }
 }
 
+function Test-WingetSourceFresh {
+    try {
+        $pkg = Get-AppxPackage -Name 'Microsoft.Winget.Source' -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Version } -Descending |
+            Select-Object -First 1
+        if (-not $pkg) {
+            return $false
+        }
+
+        $v = [version]$pkg.Version
+        $year = $v.Major
+        $month = [int][math]::Floor($v.Minor / 100)
+        $day = $v.Minor % 100
+        $hour = [int][math]::Floor($v.Build / 100)
+        $minute = $v.Build % 100
+
+        $pkgDate = [datetime]::new($year, $month, $day, $hour, $minute, 0, [System.DateTimeKind]::Utc)
+        return ($pkgDate -ge [datetime]::UtcNow.AddHours(-6))
+    }
+    catch {
+        return $false
+    }
+}
+
+function Install-WingetSourcePackage {
+    $tempFile = Join-Path -Path $env:TEMP -ChildPath ('WindowsLab-WingetSource-' + [guid]::NewGuid().ToString('N') + '.msix')
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers['User-Agent'] = 'WindowsLab'
+    try {
+        $wc.DownloadFile('https://cdn.winget.microsoft.com/cache/source2.msix', $tempFile)
+        Add-AppxPackage -Path $tempFile -ErrorAction Stop
+    }
+    finally {
+        $wc.Dispose()
+        if (Test-Path -LiteralPath $tempFile) {
+            Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Reset-WingetSource {
     param(
         [string]$WingetPath
     )
 
-    $reset = Invoke-Winget -WingetPath $WingetPath -Arguments @(
-        'source', 'reset', '--name', 'winget', '--force', '--disable-interactivity'
-    )
-    if ($reset.ExitCode -ne 0) {
-        $null = Invoke-Winget -WingetPath $WingetPath -Arguments @(
-            'source', 'reset', '--force', '--disable-interactivity'
-        )
+    Install-WingetSourcePackage
+    return @{
+        ExitCode = 0
+        Lines    = @()
     }
-
-    return (Invoke-Winget -WingetPath $WingetPath -Arguments @(
-        'source', 'update', '--name', 'winget', '--disable-interactivity'
-    ))
 }
 
 function Update-WingetSource {
     param(
-        [string]$WingetPath
+        [string]$WingetPath,
+        [switch]$ForceRefresh
     )
 
-    $update = Invoke-Winget -WingetPath $WingetPath -Arguments @(
-        'source', 'update', '--name', 'winget', '--disable-interactivity'
-    )
-    if ($update.ExitCode -ne 0) {
-        return (Reset-WingetSource -WingetPath $WingetPath)
+    if (-not $ForceRefresh -and (Test-WingetSourceFresh)) {
+        return @{
+            ExitCode = 0
+            Lines    = @()
+        }
     }
 
-    return $update
+    Install-WingetSourcePackage
+    return @{
+        ExitCode = 0
+        Lines    = @()
+    }
 }
 
 function Get-InstalledPackageInfo {
@@ -217,11 +259,7 @@ try {
         return
     }
 
-    $src = Update-WingetSource -WingetPath $wingetPath
-    if ($src.ExitCode -ne 0) {
-        New-PackageResult -Before $null -After $null -Status 'Failed' -Detail (Get-WingetErrorDetail -Lines $src.Lines -ExitCode $src.ExitCode)
-        return
-    }
+    $null = Update-WingetSource -WingetPath $wingetPath -ForceRefresh:$Force
 
     $beforeInfo = Get-InstalledPackageInfo -WingetPath $wingetPath -Id $PackageId
     $before = if ($beforeInfo) { $beforeInfo.Version } else { $null }
@@ -249,10 +287,8 @@ try {
 
     $run = Invoke-Winget -WingetPath $wingetPath -Arguments $wingetArgs
     if ($run.ExitCode -eq -1978335217) {
-        $reset = Reset-WingetSource -WingetPath $wingetPath
-        if ($reset.ExitCode -eq 0) {
-            $run = Invoke-Winget -WingetPath $wingetPath -Arguments $wingetArgs
-        }
+        Install-WingetSourcePackage
+        $run = Invoke-Winget -WingetPath $wingetPath -Arguments $wingetArgs
     }
     $detail = 'OK'
 
