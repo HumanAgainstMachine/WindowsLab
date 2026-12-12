@@ -1,0 +1,1 @@
+Write-Host "In esecuzione su $env:COMPUTERNAME"
