@@ -141,6 +141,38 @@ Describe 'WindowsLab' {
                 ($ComputerName -join ',') -eq 'PC01,PC02' -and $Force -and $Wait -and ($Confirm -eq $false)
             }
         }
+
+        It 'elevates Set-Date via RunAs when AdminPC clock update lacks privileges and continues to LabPCs' {
+            $expectedDate = [datetime]'2025-01-01T12:00:00'
+            Mock Get-NtpTime -ModuleName WindowsLab { [pscustomobject]@{ NtpTime = $expectedDate } }
+            Mock Write-Terminal -ModuleName WindowsLab {}
+            Mock Set-Date -ModuleName WindowsLab { throw [System.ComponentModel.Win32Exception]::new(1314) }
+            Mock Start-Process -ModuleName WindowsLab { [pscustomobject]@{ ExitCode = 0 } }
+
+            Sync-LabPcDate
+
+            Should -Invoke Start-Process -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                $Verb -eq 'RunAs' -and $Wait -and $PassThru -and $WindowStyle -eq 'Hidden' -and
+                $ArgumentList.Count -eq 4 -and $ArgumentList[2] -eq '-EncodedCommand' -and
+                ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[3])) -like "*FromBinary($($expectedDate.ToBinary()))*")
+            }
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                ($ComputerName -join ',') -eq 'PC01,PC02'
+            }
+        }
+
+        It 'reports UAC cancellation and skips LabPCs when elevated clock update is declined' {
+            Mock Get-NtpTime -ModuleName WindowsLab { [pscustomobject]@{ NtpTime = [datetime]'2025-01-01T12:00:00' } }
+            Mock Write-Terminal -ModuleName WindowsLab { $Text -join ' | ' }
+            Mock Set-Date -ModuleName WindowsLab { throw [System.ComponentModel.Win32Exception]::new(1314) }
+            Mock Start-Process -ModuleName WindowsLab { throw [System.ComponentModel.Win32Exception]::new(1223) }
+
+            $output = @(Sync-LabPcDate)
+
+            $output.Count | Should -Be 1
+            $output[0] | Should -BeLike 'AdminPC | Failed | Clock synchronization canceled (UAC prompt declined).*'
+            Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+        }
     }
 
     Context 'AdminPC reporting' {

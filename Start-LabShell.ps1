@@ -1,4 +1,3 @@
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Bootstrap script for the dedicated Windows Terminal WindowsLab profile.

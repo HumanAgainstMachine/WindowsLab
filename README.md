@@ -24,7 +24,7 @@ The optional setup script uses WinGet to install PowerShell 7, sets network prof
 
 ## Load the module on the AdminPC
 
-Open **PowerShell 7.1 or later** as administrator. To use the version in this repository, run these commands from its root directory. The module manifest requires `NtpTime` 1.1 or later.
+Open **PowerShell 7.1 or later**. Administrator privileges on the AdminPC are only required for the initial setup (`GettingLabReady.ps1` / `TrustedHosts`); `Sync-LabPcDate` automatically prompts for elevation if needed to update the AdminPC's local clock. To use the version in this repository, run these commands from its root directory. The module manifest requires `NtpTime` 1.1 or later.
 
 ```powershell
 Install-Module -Name NtpTime -MinimumVersion 1.1 -Scope CurrentUser
@@ -59,7 +59,7 @@ Test-LabPcPrompt
 | `Start-LabPc` | Sends a Wake-on-LAN packet for each PC with a saved MAC address. Enable wired Wake-on-LAN on the LabPCs and run `Get-LabMac` while they are online. |
 | `Stop-LabPc` | Forces an immediate shutdown on each LabPC (`Stop-Computer -Force`). |
 | `Restart-LabPc` | Forces an immediate restart on each LabPC and waits for them to come back online (`Restart-Computer -Force -Wait`). |
-| `Sync-LabPcDate` | Sets the AdminPC clock from NTP, then sends that time to the LabPCs. |
+| `Sync-LabPcDate` | Sets the AdminPC clock from NTP (prompting for elevation if needed), then sends that time to the LabPCs. |
 | `Disconnect-User` | Logs off the user sessions found on each LabPC. |
 | `New-LabUser` | Creates a local standard account with a blank, non-expiring password. |
 | `Set-LabUser` | Changes a LabUser's password, account type (`StandardUser` or `Administrator`), or both. |

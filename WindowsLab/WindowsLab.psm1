@@ -1,4 +1,3 @@
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     WindowsLab, tools to admin a Windows based Lab
@@ -718,12 +717,42 @@ function Get-LabMac {
                     try {
                         # get datetime from default NTP server
                         $currentDate = (Get-NtpTime -MaxOffset 60000 -ErrorAction Stop).NtpTime
-        
-                        Set-Date -Date $currentDate -ErrorAction Stop | Out-Null
+
+                        try {
+                            Set-Date -Date $currentDate -ErrorAction Stop | Out-Null
+                        }
+                        catch {
+                            $errEx = $_.Exception
+                            $innerEx = $errEx.InnerException
+                            $isPrivilegeError = ($errEx -is [System.ComponentModel.Win32Exception] -and $errEx.NativeErrorCode -in 5, 1314) -or
+                                ($innerEx -is [System.ComponentModel.Win32Exception] -and $innerEx.NativeErrorCode -in 5, 1314) -or
+                                ($errEx -is [UnauthorizedAccessException]) -or
+                                ($_.CategoryInfo.Category -eq 'PermissionDenied')
+                            if (-not $isPrivilegeError) { throw }
+
+                            $pwshPath = (Get-Process -Id $PID).Path
+                            $command = "Set-Date -Date ([datetime]::FromBinary($($currentDate.ToBinary()))) -ErrorAction Stop | Out-Null"
+                            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+                            $proc = Start-Process -FilePath $pwshPath -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
+                                -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -ErrorAction Stop
+                            if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+                                throw [System.InvalidOperationException]::new("Elevated clock update exited with code $($proc.ExitCode).")
+                            }
+                        }
                         Write-Terminal -Text 'AdminPC', 'OK', "Clock synchronized with NTP ($currentDate)." -ForegroundColor DarkYellow, DarkGreen, Gray
                     }
                     catch {
-                        $row = [pscustomobject]@{ ComputerName = 'AdminPC'; Status = 'Failed'; Detail = 'Clock synchronization failed.'; ErrorId = $_.FullyQualifiedErrorId }
+                        $errEx = $_.Exception
+                        $innerEx = $errEx.InnerException
+                        $isUacCanceled = ($errEx -is [System.ComponentModel.Win32Exception] -and $errEx.NativeErrorCode -eq 1223) -or
+                            ($innerEx -is [System.ComponentModel.Win32Exception] -and $innerEx.NativeErrorCode -eq 1223)
+                        $detail = if ($isUacCanceled) {
+                            'Clock synchronization canceled (UAC prompt declined).'
+                        }
+                        else {
+                            'Clock synchronization failed.'
+                        }
+                        $row = [pscustomobject]@{ ComputerName = 'AdminPC'; Status = 'Failed'; Detail = $detail; ErrorId = $_.FullyQualifiedErrorId }
                         Write-LabPcSummary -ComputerName 'AdminPC' -Result $row
                         return
                     }
