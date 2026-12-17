@@ -46,6 +46,7 @@ Describe 'WindowsLab' {
             @{ Command = 'New-LabUser'; Options = @{ UserName = 'Student' } }
             @{ Command = 'Remove-LabUser'; Options = @{ UserName = 'Student' } }
             @{ Command = 'Set-LabUser'; Options = @{ UserName = 'Student'; SetPassword = $true } }
+            @{ Command = 'Invoke-LabCommand'; Options = @{ ScriptBlock = { hostname } } }
         ) {
             $completed = foreach ($iteration in 1, 2) {
                 & $Command @Options
@@ -91,6 +92,7 @@ Describe 'WindowsLab' {
             @{ Command = 'New-LabUser';    Options = @{ UserName = 'Alunno' } }
             @{ Command = 'Remove-LabUser'; Options = @{ UserName = 'Alunno' } }
             @{ Command = 'Set-LabUser';    Options = @{ UserName = 'Alunno'; SetPassword = $true; AccountType = 'Administrator' } }
+            @{ Command = 'Invoke-LabCommand'; Options = @{ ScriptBlock = { hostname } } }
         ) {
             & $Command @Options -WhatIf
             Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
@@ -747,6 +749,215 @@ Describe 'WindowsLab' {
             (Get-Content -LiteralPath $configFile -Raw) | Should -BeExactly $before
             $current = & (Get-Module WindowsLab) { $script:selectedLab.PcMacs }
             ($current -join ',') | Should -Be ($saved -join ',')
+        }
+    }
+
+    Context 'Selected lab, shell bootstrap and Invoke-LabCommand' {
+        Context 'Get-SelectedLab' {
+            BeforeEach {
+                if (Test-Path $configFile) { Remove-Item -LiteralPath $configFile }
+                Import-Module $manifest -Force
+                Mock Write-Terminal -ModuleName WindowsLab {}
+            }
+
+            It 'returns $null silently when no lab is selected' {
+                Get-SelectedLab | Should -BeNullOrEmpty
+                Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 0
+            }
+
+            It 'returns a defensive copy of the active lab and reflects Select-Lab changes' {
+                Write-TestLab @('PC01', 'PC02') @('02-00-00-00-00-01', '02-00-00-00-00-02')
+                Import-Module $manifest -Force
+                Mock Write-Terminal -ModuleName WindowsLab {}
+
+                $first = Get-SelectedLab
+                $first.Name | Should -Be 'Test lab'
+                ($first.PcNames -join ',') | Should -Be 'PC01,PC02'
+                ($first.PcMacs -join ',') | Should -Be '02-00-00-00-00-01,02-00-00-00-00-02'
+
+                $first.PcNames[0] = 'TAMPERED'
+                (Get-SelectedLab).PcNames[0] | Should -Be 'PC01'
+
+                New-Lab -LabName 'Second lab' -LabPcNames 'PC10'
+                Select-Lab -LabName 'Second lab'
+                $second = Get-SelectedLab
+                $second.Name | Should -Be 'Second lab'
+                ($second.PcNames -join ',') | Should -Be 'PC10'
+            }
+        }
+
+        Context 'Initialize-LabShell' {
+            BeforeEach {
+                $script:savedPrompt = if (Test-Path Function:\prompt) {
+                    (Get-Item Function:\prompt).ScriptBlock
+                }
+                else {
+                    $null
+                }
+                try { $script:savedTitle = $Host.UI.RawUI.WindowTitle } catch { $script:savedTitle = $null }
+                if (Test-Path $configFile) { Remove-Item -LiteralPath $configFile }
+            }
+
+            AfterEach {
+                if ($null -ne $script:savedPrompt) {
+                    Set-Item -Path Function:\global:prompt -Value $script:savedPrompt
+                }
+                if ($null -ne $script:savedTitle) {
+                    try { $Host.UI.RawUI.WindowTitle = $script:savedTitle } catch {}
+                }
+            }
+
+            It 'calls Show-Lab and installs a prompt that updates dynamically with the selected lab' {
+                Write-TestLab @('PC01', 'PC02') @()
+                Import-Module $manifest -Force
+                Mock Show-Lab -ModuleName WindowsLab {}
+                Mock Write-Terminal -ModuleName WindowsLab {}
+
+                Initialize-LabShell
+                Should -Invoke Show-Lab -ModuleName WindowsLab -Exactly -Times 1
+
+                $rendered = & (Get-Item Function:\prompt).ScriptBlock
+                $rendered | Should -Match '\[Test lab \(2 PC\)\]'
+                $rendered | Should -Match 'PS '
+                try {
+                    if ($Host.UI.RawUI.WindowTitle) {
+                        $Host.UI.RawUI.WindowTitle | Should -Be 'WinLab - Test lab (2 PC)'
+                    }
+                }
+                catch {}
+
+                New-Lab -LabName 'Lab Beta' -LabPcNames 'PC03', 'PC04', 'PC05'
+                Select-Lab -LabName 'Lab Beta'
+                $rendered2 = & (Get-Item Function:\prompt).ScriptBlock
+                $rendered2 | Should -Match '\[Lab Beta \(3 PC\)\]'
+                try {
+                    if ($Host.UI.RawUI.WindowTitle) {
+                        $Host.UI.RawUI.WindowTitle | Should -Be 'WinLab - Lab Beta (3 PC)'
+                    }
+                }
+                catch {}
+            }
+
+            It 'shows [no lab selected] and WinLab title when no lab is selected' {
+                Import-Module $manifest -Force
+                Mock Show-Lab -ModuleName WindowsLab {}
+
+                Initialize-LabShell
+                $rendered = & (Get-Item Function:\prompt).ScriptBlock
+                $rendered | Should -Match '\[no lab selected\]'
+                try {
+                    if ($Host.UI.RawUI.WindowTitle) {
+                        $Host.UI.RawUI.WindowTitle | Should -Be 'WinLab'
+                    }
+                }
+                catch {}
+            }
+        }
+
+        Context 'Invoke-LabCommand and lab alias' {
+            BeforeEach {
+                Write-TestLab @('PC01', 'PC02', 'PC03') @()
+                Import-Module $manifest -Force
+                Mock Write-Terminal -ModuleName WindowsLab {}
+            }
+
+            It 'exports the lab alias pointing to Invoke-LabCommand' {
+                $alias = Get-Alias -Name 'lab' -ErrorAction Stop
+                $alias.ResolvedCommandName | Should -Be 'Invoke-LabCommand'
+            }
+
+            It 'passes ScriptBlock, FilePath and ArgumentList directly to Invoke-Command and returns native output' {
+                Mock Invoke-Command -ModuleName WindowsLab {
+                    if ($FilePath) {
+                        [pscustomobject]@{ PSComputerName = 'PC01'; File = $FilePath; Args = ($ArgumentList -join ',') }
+                    }
+                    else {
+                        $ComputerName | ForEach-Object { [pscustomobject]@{ PSComputerName = $_; Result = 'native' } }
+                    }
+                }
+
+                $native = @(lab { hostname })
+                ($native.PSComputerName -join ',') | Should -Be 'PC01,PC02,PC03'
+                ($native.Result | Select-Object -Unique) | Should -Be 'native'
+                Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                    ($ComputerName -join ',') -eq 'PC01,PC02,PC03' -and $ScriptBlock.ToString().Trim() -eq 'hostname'
+                }
+
+                $scriptOut = lab -FilePath '.\dummy.ps1' -ArgumentList 'a', 'b'
+                $scriptOut.File | Should -Be '.\dummy.ps1'
+                $scriptOut.Args | Should -Be 'a,b'
+            }
+
+            It 'allows explicit -ComputerName to override the selected lab even when no lab is selected' {
+                if (Test-Path $configFile) { Remove-Item -LiteralPath $configFile }
+                Import-Module $manifest -Force
+                Mock Invoke-Command -ModuleName WindowsLab {
+                    $ComputerName | ForEach-Object { "ok:$_" }
+                }
+
+                @(Invoke-LabCommand { hostname } -ComputerName 'PC09', 'PC10') | Should -BeExactly @('ok:PC09', 'ok:PC10')
+                Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 1 -ParameterFilter {
+                    ($ComputerName -join ',') -eq 'PC09,PC10'
+                }
+            }
+
+            It 'formats ordered summary rows, progress markers, custom statuses and WinRM errors with -Summary' {
+                $events = [System.Collections.Generic.List[string]]::new()
+                Mock Write-Terminal -ModuleName WindowsLab {
+                    if ($ProgressLine) {
+                        if ($Text) { $events.Add("Marker $($Text -join ' ') [$($ForegroundColor -join ',')]") }
+                        else { $events.Add('Clear') }
+                        return
+                    }
+                    $events.Add("Summary $($Text -join ' | ') [$($ForegroundColor -join ',')]")
+                }
+
+                Mock Invoke-Command -ModuleName WindowsLab {
+                    [pscustomobject]@{ PSComputerName = 'PC03'; Status = 'Updated'; Detail = '7zip 26.06' }
+                    'pc01-host' | Add-Member -NotePropertyName PSComputerName -NotePropertyValue 'PC01' -PassThru
+                    [pscustomobject]@{ PSComputerName = 'PC01'; App = 'Winget'; Version = '1.30' }
+                    Write-Error -Message 'Denied' -ErrorId AccessDenied -Category PermissionDenied -TargetObject 'PC02' -ErrorAction Continue
+                }
+
+                lab { hostname } -Summary
+
+                $events.ToArray() | Should -BeExactly @(
+                    'Marker = [Yellow]'
+                    'Marker = [Yellow]'
+                    'Marker = [Yellow]'
+                    'Clear'
+                    'Summary PC01 | OK | pc01-host [DarkYellow,DarkGreen,Gray]'
+                    'Summary PC01 | OK | App=Winget, Version=1.30 [DarkYellow,DarkGreen,Gray]'
+                    'Summary PC02 | Failed | Access denied. (AccessDenied) [DarkYellow,DarkRed,Gray]'
+                    'Summary PC03 | Updated | 7zip 26.06 [DarkYellow,DarkCyan,Gray]'
+                )
+            }
+
+            It 'reports No response in configured order when some PCs do not answer under -Summary' {
+                $events = [System.Collections.Generic.List[string]]::new()
+                Mock Write-Terminal -ModuleName WindowsLab {
+                    if ($ProgressLine) { return }
+                    $events.Add($Text -join ' | ')
+                }
+                Mock Invoke-Command -ModuleName WindowsLab {
+                    'pc02-ok' | Add-Member -NotePropertyName PSComputerName -NotePropertyValue 'PC02' -PassThru
+                }
+
+                lab { hostname } -Summary
+
+                $events.ToArray() | Should -BeExactly @(
+                    'PC01 | No response'
+                    'PC02 | OK | pc02-ok'
+                    'PC03 | No response'
+                )
+            }
+
+            It 'skips Invoke-Command and summary output with -Summary -WhatIf' {
+                Mock Invoke-Command -ModuleName WindowsLab { throw 'Unexpected remote command' }
+                lab { hostname } -Summary -WhatIf
+                Should -Invoke Invoke-Command -ModuleName WindowsLab -Exactly -Times 0
+                Should -Invoke Write-Terminal -ModuleName WindowsLab -Exactly -Times 0
+            }
         }
     }
 }

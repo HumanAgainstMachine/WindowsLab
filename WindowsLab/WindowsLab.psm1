@@ -271,7 +271,8 @@ function Write-LabPcSummary {
             $detail = $row.Detail
             $id = ([string]$row.ErrorId -split ',', 2)[0]
             if ($id -cmatch '^[A-Za-z0-9_.-]+$') { $detail = "$detail ($id)" }
-            Write-Terminal -Text $pc, $status, $detail -ForegroundColor DarkYellow, $colors[$status], Gray
+            $statusColor = if ($status -and $colors.ContainsKey($status)) { $colors[$status] } else { 'DarkCyan' }
+            Write-Terminal -Text $pc, $status, $detail -ForegroundColor DarkYellow, $statusColor, Gray
         }
     }
 }
@@ -286,6 +287,74 @@ function Invoke-LabPcCommand {
         }
         catch {
             $_
+        }
+    }
+}
+
+function ConvertTo-LabSummaryItem {
+    <#
+    .SYNOPSIS
+        [Private] Normalize Invoke-Command pipeline items into summary rows for Write-LabPcSummary.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromPipeline)]
+        [object]$InputObject
+    )
+
+    process {
+        if ($null -eq $InputObject) { return }
+        if ($InputObject -is [System.Management.Automation.ErrorRecord]) {
+            return $InputObject
+        }
+
+        if ($InputObject.PSObject.Properties['Status'] -and
+            $InputObject.PSObject.Properties['Detail'] -and
+            -not [string]::IsNullOrWhiteSpace([string]$InputObject.Status)) {
+            return $InputObject
+        }
+
+        if ($InputObject -is [string] -and [string]::IsNullOrWhiteSpace($InputObject)) { return }
+
+        $pc = if ($InputObject.PSObject.Properties['PSComputerName'] -and $InputObject.PSComputerName) {
+            $InputObject.PSComputerName
+        }
+        elseif ($InputObject.PSObject.Properties['ComputerName'] -and $InputObject.ComputerName) {
+            $InputObject.ComputerName
+        }
+        else {
+            $null
+        }
+
+        $excludedProps = @('PSComputerName', 'RunspaceId', 'PSShowComputerName')
+        $displayProps = $null
+        if ($InputObject.PSStandardMembers -and $InputObject.PSStandardMembers['DefaultDisplayPropertySet']) {
+            $displayProps = @($InputObject.PSStandardMembers['DefaultDisplayPropertySet'].ReferencedPropertyNames |
+                Where-Object { $_ -notin $excludedProps })
+        }
+
+        if ($InputObject -is [string] -or $InputObject.GetType().IsValueType) {
+            $detail = ([string]$InputObject).Trim()
+        }
+        elseif ($displayProps -and $displayProps.Count -gt 0) {
+            $detail = ($displayProps | ForEach-Object { "$($_)=$($InputObject.$_)" }) -join ', '
+        }
+        elseif (($InputObject.PSObject.TypeNames -contains 'System.Management.Automation.PSCustomObject') -or
+            ($InputObject.PSObject.TypeNames -contains 'Deserialized.System.Management.Automation.PSCustomObject')) {
+            $detail = ($InputObject.PSObject.Properties |
+                Where-Object { $_.Name -notin $excludedProps } |
+                ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', '
+        }
+        else {
+            $detail = ([string]$InputObject).Trim()
+        }
+
+        $detail = ($detail -replace '\r?\n', ' ').Trim()
+
+        [pscustomobject]@{
+            PSComputerName = $pc
+            Status         = 'OK'
+            Detail         = $detail
         }
     }
 }
@@ -422,6 +491,26 @@ function Show-LabPc {
         else {
             Write-Terminal -Text "$($script:selectedLab.PcNames[$i])", "MAC address missing" -ForegroundColor DarkYellow, DarkRed
         }
+    }
+}
+
+function Get-SelectedLab {
+    <#
+    .SYNOPSIS
+        Return the currently selected lab configuration object, or $null if none is selected.
+
+    .EXAMPLE
+        Get-SelectedLab
+    #>
+    [CmdletBinding()]
+    param()
+
+    if ($null -eq $script:selectedLab) { return $null }
+
+    [pscustomobject]@{
+        Name    = $script:selectedLab.Name
+        PcNames = @($script:selectedLab.PcNames)
+        PcMacs  = @($script:selectedLab.PcMacs)
     }
 }
 
@@ -1059,3 +1148,119 @@ function Get-LabMac {
                                     }
                                 }
                             }
+
+function Initialize-LabShell {
+    <#
+    .SYNOPSIS
+        Configure the current PowerShell host with the WindowsLab prompt and dynamic WinLab window title.
+
+    .EXAMPLE
+        Initialize-LabShell
+    #>
+    [CmdletBinding()]
+    param()
+
+    Show-Lab
+
+    $promptBody = @'
+$lab = if (Get-Command -Name 'Get-SelectedLab' -ErrorAction SilentlyContinue) {
+    Get-SelectedLab
+}
+if ($lab) {
+    $pcCount = @($lab.PcNames).Count
+    $label = "$($lab.Name) ($pcCount PC)"
+    $labelColor = "`e[33m"
+    $title = "WinLab - $label"
+}
+else {
+    $label = 'no lab selected'
+    $labelColor = "`e[91m"
+    $title = 'WinLab'
+}
+try {
+    $Host.UI.RawUI.WindowTitle = $title
+}
+catch {}
+$location = $ExecutionContext.SessionState.Path.CurrentLocation
+"${labelColor}[${label}]`e[0m PS ${location}> "
+'@
+
+    Set-Item -Path 'Function:\global:prompt' -Value ([scriptblock]::Create($promptBody))
+}
+
+function Invoke-LabCommand {
+    <#
+    .SYNOPSIS
+        Run a ScriptBlock or local .ps1 script on every PC in the selected lab.
+
+    .EXAMPLE
+        Invoke-LabCommand { hostname }
+
+    .EXAMPLE
+        lab { Get-Service wuauserv }
+
+    .EXAMPLE
+        lab -FilePath .\script.ps1 -ArgumentList 'value1'
+
+    .EXAMPLE
+        lab { hostname } -Summary
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'ScriptBlock', SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ParameterSetName = 'ScriptBlock')]
+        [scriptblock]$ScriptBlock,
+
+        [Parameter(Mandatory, ParameterSetName = 'FilePath')]
+        [string]$FilePath,
+
+        [object[]]$ArgumentList,
+
+        [string[]]$ComputerName,
+
+        [switch]$Summary
+    )
+
+    if (-not $ComputerName) {
+        if (-not (Test-Lab)) { return }
+        $ComputerName = @($script:selectedLab.PcNames)
+    }
+
+    $action = if ($PSCmdlet.ParameterSetName -eq 'FilePath') {
+        "Run script '$FilePath'"
+    }
+    else {
+        'Run remote script block'
+    }
+
+    $targetPCs = @($ComputerName | Where-Object { $PSCmdlet.ShouldProcess($_, $action) })
+    if ($targetPCs.Count -eq 0) { return }
+
+    $invokeParams = @{
+        ComputerName = $targetPCs
+    }
+    if ($PSBoundParameters.ContainsKey('ArgumentList')) {
+        $invokeParams['ArgumentList'] = $ArgumentList
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'FilePath') {
+        $invokeParams['FilePath'] = $FilePath
+    }
+    else {
+        $invokeParams['ScriptBlock'] = $ScriptBlock
+    }
+
+    if ($Summary) {
+        Write-LabPcSummary -ComputerName $targetPCs -ShowProgress -ReceiveResult {
+            try {
+                Invoke-Command @invokeParams -ErrorAction Continue 2>&1 | ConvertTo-LabSummaryItem
+            }
+            catch {
+                $_
+            }
+        }
+    }
+    else {
+        Invoke-Command @invokeParams
+    }
+}
+
+Set-Alias -Name 'lab' -Value 'Invoke-LabCommand'

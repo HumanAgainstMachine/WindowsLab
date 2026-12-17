@@ -82,7 +82,8 @@ RequiredModules = @(@{ModuleName="NtpTime"; ModuleVersion="1.1"; Guid="7fb3dc99-
 FunctionsToExport = @('Stop-LabPc', 'Start-LabPc', 'Restart-LabPc',
                      'Sync-LabPcDate', 'Test-LabPcPrompt',
                     'Disconnect-User', 'New-LabUser', 'Remove-LabUser',
-                    'Set-LabUser', 'Show-Lab', 'Show-LabPc', 'Select-Lab', 'New-Lab', 'Remove-Lab','Get-LabMac')
+                    'Set-LabUser', 'Show-Lab', 'Show-LabPc', 'Select-Lab', 'New-Lab', 'Remove-Lab', 'Get-LabMac',
+                    'Get-SelectedLab', 'Initialize-LabShell', 'Invoke-LabCommand')
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()
@@ -91,7 +92,7 @@ CmdletsToExport = @()
 VariablesToExport = '*'
 
 # Aliases to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no aliases to export.
-AliasesToExport = @()
+AliasesToExport = @('lab')
 
 # DSC resources to export from this module
 # DscResourcesToExport = @()

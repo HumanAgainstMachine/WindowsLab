@@ -64,6 +64,9 @@ Test-LabPcPrompt
 | `New-LabUser` | Creates a local standard account with a blank, non-expiring password. |
 | `Set-LabUser` | Changes a LabUser's password, account type (`StandardUser` or `Administrator`), or both. |
 | `Remove-LabUser` | Logs off the named user's sessions, removes the local account, then removes its Windows profile if present. |
+| `Get-SelectedLab` | Returns the active lab object (`Name`, `PcNames`, `PcMacs`), or `$null` when no lab is selected. |
+| `Initialize-LabShell` | Displays labs with `Show-Lab` and configures the `WinLab` dynamic prompt and tab title. |
+| `Invoke-LabCommand` | Runs a script block or local `.ps1` script across the selected lab's PCs (alias `lab`). Use `-Summary` for ordered per-PC output. |
 
 To preview an account change, use `-WhatIf`. When you run the change, the AdminPC prompts once for the new password.
 
@@ -88,6 +91,34 @@ PC03 No response WinRM connection failed. (0x80338012)
 `Remove-LabUser` reports one removal result per LabPC. If it logs off a session, the same line mentions the logoff before the account result.
 
 `Stop-LabPc` and `Restart-LabPc` run `Stop-Computer -Force` and `Restart-Computer -Force -Wait` directly, leaving PowerShell's native output and errors untouched instead of printing the summary table.
+
+## Windows Terminal profile (WinLab)
+
+You can add a dedicated **WinLab** profile in Windows Terminal (`Ctrl+,` -> **Open JSON file**) that imports the installed module and starts `Initialize-LabShell`:
+
+```json
+{
+    "name": "WinLab",
+    "commandline": "pwsh.exe -NoLogo -NoExit -NoProfile -Command \"Import-Module WindowsLab; Initialize-LabShell\"",
+    "startingDirectory": "%USERPROFILE%",
+    "elevate": false
+}
+```
+
+The tab title (`WinLab - <Lab> (<N> PC)`) and prompt (`[<Lab> (<N> PC)] PS <path>> `) update automatically whenever you switch labs with `Select-Lab`. Use `Invoke-LabCommand` (alias `lab`) to run ad-hoc commands or local `.ps1` scripts across the selected lab:
+
+```powershell
+lab { hostname }
+lab -FilePath .\script.ps1
+lab { hostname } -Summary
+```
+
+When developing locally from the repository, reload the local module manually in the same tab:
+
+```powershell
+Remove-Module WindowsLab
+Import-Module .\WindowsLab\WindowsLab.psd1
+```
 
 ## Usage note
 
